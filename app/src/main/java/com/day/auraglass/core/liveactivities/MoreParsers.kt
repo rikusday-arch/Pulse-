@@ -260,54 +260,87 @@ object NotificationPopupParser : NotificationParser {
  * Shows a live countdown with seconds and the current cycle stage.
  */
 object ApplianceParser : NotificationParser {
-    private val APPS = setOf(
+    val APPS = setOf(
         "com.samsung.android.oneconnect", "com.lgeha.nuts", "com.bshg.homeconnect.android.release",
         "com.whirlpool.android.wpapp", "com.haier.uhome.uplus", "com.candy.hoover.simplyfi", "com.electrolux.ecp.client.sdk.app",
     )
-    private val DEVICE = Regex("""washer|washing|dryer|drying|dishwasher|oven|air ?fryer|microwave|robot|vacuum|bespoke|laundry|cooktop|fridge|kettle|coffee""", CASE)
+    private val DEVICE = Regex("""washer|washing|dryer|drying|dishwasher|oven|air ?fryer|microwave|robot|vacuum|bespoke|laundry|cooktop|fridge|kettle|coffee|wasmasjien|droër|skottelgoed""", CASE)
     private val STAGE = Regex("""\b(wash(?:ing)?|rinse|rinsing|spin(?:ning)?|dry(?:ing)?|cool(?:ing)?|preheat(?:ing)?|cook(?:ing)?|baking|clean(?:ing)?|steam(?:ing)?|soak(?:ing)?|delay(?:ed)? start)\b""", CASE)
-    private val HM = Regex("""(?:(\d{1,2})\s*(?:h|hr|hrs|hours?))?\s*(\d{1,3})\s*(?:m|min|mins|minutes)\b""", CASE)
-    private val CLOCK = Regex("""\b(\d{1,2}):(\d{2})\b(?=\s*(?:left|remaining|to go|rem))""", CASE)
-    private val DONE = Regex("""finished|complete|done|ended""", CASE)
+    private val LEFTWORD = """(?=\s*(?:left|remaining|to go|rem|oor))"""
+    private val HMS = Regex("""\b(\d{1,2}):(\d{2}):(\d{2})\b$LEFTWORD""", CASE)
+    private val CLOCK = Regex("""\b(\d{1,2}):(\d{2})\b$LEFTWORD""", CASE)
+    private val HM = Regex("""(?:(\d{1,2})\s*(?:h|hr|hrs|hours?|u|uur))?\s*(\d{1,3})\s*(?:m|min|mins|minutes|minute)\b""", CASE)
+    private val ENDS = Regex("""(?:ends?|finish(?:es)?|done|klaar)\s*(?:at|om)?\s*(\d{1,2}):(\d{2})""", CASE)
+    private val DONE = Regex("""finished|complete|done|ended|klaar|voltooi""", CASE)
+    private val REMAIN = Regex("remain|left|to go|finish|end|oor", CASE)
 
     override fun parse(context: Context, sbn: StatusBarNotification): LiveActivity? {
         if (sbn.isMessaging) return null
         val t = NotifText(sbn)
         val known = sbn.packageName in APPS
-        if (!known && !DEVICE.containsMatchIn(t.all)) return null
-        if (!DEVICE.containsMatchIn(t.all) && !Regex("remaining|left|to go", CASE).containsMatchIn(t.all)) return null
+        var all = t.all
         val n = sbn.notification
-        val lower = t.all.lowercase(Locale.US)
-        val done = DONE.containsMatchIn(t.all) && !Regex("remaining|left", CASE).containsMatchIn(t.all)
+        var chronoEnd: Long? = null
+        // SmartThings & co. often draw their own card: read the text off the layout itself.
+        if (known && (!DEVICE.containsMatchIn(all) || (HMS.find(all) == null && CLOCK.find(all) == null && HM.find(all) == null))) {
+            RemoteViewsReader.read(context, sbn)?.let { f ->
+                all = (all + "  " + f.texts.joinToString("  ")).trim()
+                when {
+                    f.countDown && f.chronoBase != null -> chronoEnd = f.chronoBase
+                    f.chronoBase != null && f.chronoBase > SystemClock.elapsedRealtime() -> chronoEnd = f.chronoBase
+                    f.chronoText != null -> all += "  " + f.chronoText + " left"
+                }
+            }
+        }
+        if (!known && !DEVICE.containsMatchIn(all)) return null
+        if (!known && !REMAIN.containsMatchIn(all)) return null
+        val lower = all.lowercase(Locale.US)
+        val done = DONE.containsMatchIn(all) && !Regex("remaining|left|oor", CASE).containsMatchIn(all)
 
-        val minutes: Long? = CLOCK.find(t.all)?.let { it.groupValues[1].toLong() * 60 + it.groupValues[2].toLong() }
-            ?: HM.find(t.all)?.takeIf { Regex("remain|left|to go|finish|end", CASE).containsMatchIn(t.all) }
-                ?.let { (it.groupValues[1].toLongOrNull() ?: 0L) * 60 + it.groupValues[2].toLong() }
-        if (minutes == null && !done && !sbn.isOngoingish) return null
-        if (!known && minutes == null) return null          // other apps: only with a real remaining time
+        val now = SystemClock.elapsedRealtime()
+        val end: Long? = chronoEnd
+            ?: HMS.find(all)?.let { now + ((it.groupValues[1].toLong() * 60 + it.groupValues[2].toLong()) * 60 + it.groupValues[3].toLong()) * 1000L }
+            ?: CLOCK.find(all)?.let { now + (it.groupValues[1].toLong() * 60 + it.groupValues[2].toLong()) * 60_000L }   // "00:04 left" = h:mm
+            ?: ENDS.find(all)?.let { m ->
+                val cal = java.util.Calendar.getInstance()
+                val target = (cal.clone() as java.util.Calendar).apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt()); set(java.util.Calendar.MINUTE, m.groupValues[2].toInt()); set(java.util.Calendar.SECOND, 0)
+                    if (before(cal)) add(java.util.Calendar.DAY_OF_YEAR, 1)
+                }
+                now + (target.timeInMillis - cal.timeInMillis)
+            }
+            ?: HM.find(all)?.takeIf { REMAIN.containsMatchIn(all) }
+                ?.let { now + ((it.groupValues[1].toLongOrNull() ?: 0L) * 60 + it.groupValues[2].toLong()) * 60_000L }
+        if (end == null && !done && !sbn.isOngoingish && !known) return null
+        if (!known && end == null) return null              // other apps: only with a real remaining time
+        if (known && end == null && !done && !DEVICE.containsMatchIn(all)) return null
 
-        val device = DEVICE.find(t.all)?.value?.replaceFirstChar { it.uppercase() } ?: appLabel(context, sbn.packageName)
-        val stage = STAGE.find(t.all)?.value?.replaceFirstChar { it.uppercase() }
-        val end = minutes?.let { SystemClock.elapsedRealtime() + it * 60_000L }
+        // "Washer - Kitchen" → device "Washer", room "Kitchen".
+        val named = (listOf(t.text, t.title) + t.live).firstOrNull { DEVICE.containsMatchIn(it) && " - " in it }
+        val device = named?.substringBefore(" - ")?.trim()
+            ?: DEVICE.find(all)?.value?.replaceFirstChar { it.uppercase() } ?: appLabel(context, sbn.packageName)
+        val room = named?.substringAfter(" - ", "")?.trim().orEmpty()
+        val stage = STAGE.find(all)?.value?.replaceFirstChar { it.uppercase() }
+        val progress = n.progressFraction() ?: SamsungLive.progress(sbn)
+        val remaining = end?.let { (it - now).coerceAtLeast(0L) }
+        val total = if (remaining != null && progress != null && progress < 0.99f) (remaining / (1f - progress)).toLong() else null
         return LiveActivity(
             id = "appliance:${sbn.key}",
             kind = ActivityKind.APPLIANCE,
             glyph = Glyph.WASHER,
-            title = when {
-                done -> "$device finished"
-                else -> device
-            },
-            subtitle = listOfNotNull(stage, if (done) "Done" else null, appLabel(context, sbn.packageName).takeIf { known }).joinToString(" · "),
+            title = if (done) "$device finished" else device,
+            subtitle = listOf(room, stage.orEmpty(), if (done) "Done" else "").filter { it.isNotBlank() }.joinToString(" · ")
+                .ifBlank { appLabel(context, sbn.packageName) },
             compactTrailing = if (done) "Done" else if (end == null) (stage ?: "Running") else "",
             countdownEndElapsed = if (done) null else end,
-            countdownTotalMs = minutes?.let { it * 60_000L },
-            progress = n.progressFraction(),
+            countdownTotalMs = total,
+            progress = if (done) 1f else progress,
             accent = CYAN,
             accent2 = BLUE,
             actions = mapActions(context, n, 2),
             sourcePackage = sbn.packageName,
             contentIntent = n.contentIntent,
-            autoDismissAtElapsed = if (done) SystemClock.elapsedRealtime() + 60_000L else end?.plus(10 * 60_000L),
+            autoDismissAtElapsed = if (done) now + 60_000L else end?.plus(10 * 60_000L),
         )
     }
 }

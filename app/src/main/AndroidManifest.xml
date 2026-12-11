@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Only for the update check: reads a small version file from the Pulse GitHub repository. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Only for the beat-synced waveform: Android requires it for the audio Visualizer (output mix, not the mic). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

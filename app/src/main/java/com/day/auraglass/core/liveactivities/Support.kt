@@ -58,7 +58,74 @@ internal class NotifText(sbn: StatusBarNotification) {
     val big: String = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
     val sub: String = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
     val body: String get() = big.ifBlank { text }
-    val all: String = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString("  ")
+    /** For One UI Live Notifications the real words live in Samsung's extras. */
+    val live: List<String> = if (title == "Ongoing Activity" || (title.isBlank() && text.isBlank())) SamsungLive.strings(sbn) else emptyList()
+    val all: String = (listOf(title.takeIf { it != "Ongoing Activity" }.orEmpty(), text, big, sub) + live)
+        .filter { it.isNotBlank() }.distinct().joinToString("  ")
+}
+
+/**
+ * One UI "Live Notifications" (Now Bar): apps like SmartThings and Samsung Clock post a bare
+ * "Ongoing Activity" notification and keep the real content in Samsung's own extras.
+ * Collects every readable string from extras that aren't Android's standard ones.
+ */
+internal object SamsungLive {
+    private val STANDARD = setOf(
+        "android.title", "android.title.big", "android.text", "android.subText", "android.bigText", "android.summaryText",
+        "android.infoText", "android.template", "android.appInfo", "android.showWhen", "android.reduced.images",
+        "android.progress", "android.progressMax", "android.progressIndeterminate", "android.showChronometer",
+        "android.chronometerCountDown", "android.mediaSession", "android.compactActions",
+    )
+
+    fun strings(sbn: StatusBarNotification): List<String> {
+        val out = ArrayList<String>()
+        collect(sbn.notification.extras, out, 0)
+        return out.map { it.trim() }.filter { it.isNotBlank() && it.length < 120 && !it.contains("android.") && !it.startsWith("com.") }.distinct()
+    }
+
+    /** First number under a key mentioning progress (0..1), if Samsung put one there. */
+    fun progress(sbn: StatusBarNotification): Float? {
+        val e = sbn.notification.extras
+        // Samsung's own key first: a percentage unless a max is given.
+        val exact = e.getInt("android.ongoingActivityNoti.progress", -1)
+        if (exact >= 0) {
+            val mx = e.getInt("android.ongoingActivityNoti.progressMax", 100).takeIf { it > 0 } ?: 100
+            return (exact.toFloat() / mx).coerceIn(0f, 1f)
+        }
+        var value: Int? = null
+        var max: Int? = null
+        fun walk(b: android.os.Bundle?, depth: Int) {
+            if (b == null || depth > 3) return
+            for (k in b.keySet()) {
+                if (k in STANDARD) continue
+                val v = runCatching { b.get(k) }.getOrNull()
+                val lk = k.lowercase(java.util.Locale.US)
+                if (v is Int && "progress" in lk) { if ("max" in lk) max = v else if (value == null) value = v }
+                if (v is android.os.Bundle) walk(v, depth + 1)
+            }
+        }
+        walk(sbn.notification.extras, 0)
+        val m = max ?: 100
+        return value?.let { if (m > 0) (it.toFloat() / m).coerceIn(0f, 1f) else null }
+    }
+
+    fun isLive(sbn: StatusBarNotification): Boolean {
+        val e = sbn.notification.extras
+        return e.keySet().any { "ongoingactivity" in it.lowercase(java.util.Locale.US) || "nowbar" in it.lowercase(java.util.Locale.US) } ||
+            e.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Ongoing Activity"
+    }
+
+    private fun collect(b: android.os.Bundle?, out: MutableList<String>, depth: Int) {
+        if (b == null || depth > 3) return
+        for (k in b.keySet()) {
+            if (depth == 0 && k in STANDARD) continue
+            when (val v = runCatching { b.get(k) }.getOrNull()) {
+                is CharSequence -> out += v.toString()
+                is Array<*> -> v.forEach { if (it is CharSequence) out += it.toString() }
+                is android.os.Bundle -> collect(v, out, depth + 1)
+            }
+        }
+    }
 }
 
 internal val StatusBarNotification.isOngoingish: Boolean

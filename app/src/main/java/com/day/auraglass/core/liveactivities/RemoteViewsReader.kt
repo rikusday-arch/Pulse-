@@ -40,10 +40,16 @@ internal object RemoteViewsReader {
         return found
     }
 
+    const val SAMSUNG_CHRONO = "android.ongoingActivityNoti.chronometerRemoteView"
+
     private fun inflateAndRead(context: Context, sbn: StatusBarNotification): Found? {
         val n = sbn.notification
+        // One UI Live Notifications keep their running timer in a tiny layout of its own.
+        val samsungChrono = runCatching {
+            n.extras.getParcelable(SAMSUNG_CHRONO, android.widget.RemoteViews::class.java)
+        }.getOrNull()
         @Suppress("DEPRECATION")
-        val candidates = listOfNotNull(n.contentView, n.bigContentView, n.headsUpContentView)
+        val candidates = listOfNotNull(samsungChrono, n.contentView, n.bigContentView, n.headsUpContentView)
         for (rv in candidates) {
             val found = try {
                 val root = rv.apply(context, FrameLayout(context))

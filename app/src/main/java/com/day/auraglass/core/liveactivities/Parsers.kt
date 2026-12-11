@@ -153,6 +153,7 @@ object TimerParser : NotificationParser {
     }
 
     override fun parse(context: Context, sbn: StatusBarNotification): LiveActivity? {
+        if (sbn.packageName in ApplianceParser.APPS) return null      // washer countdowns aren't kitchen timers
         val n = sbn.notification
         val e = n.extras
         val countDown = e.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN)

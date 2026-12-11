@@ -34,4 +34,4 @@ android {
     }
 }
 
-// No libraries: Pulse uses only the Android framework and the Kotlin standard library.
+// No libraries: AuraGlass uses only the Android framework and the Kotlin standard library.

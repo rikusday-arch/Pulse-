@@ -77,6 +77,62 @@ class IslandNotificationListener : NotificationListenerService() {
     private var media: MediaAdapter? = null
     private var router: NotificationRouter? = null
 
+    /**
+     * Hidden diagnostics (Settings → tap the version 5×): what each live notification contains
+     * and which reader took it, so a broken app can be fixed from a pasted report.
+     */
+    fun diagnose(): String {
+        val r = router ?: return "Notification access is off."
+        val list = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
+            .sortedByDescending { (if ("oneconnect" in it.packageName || "smartthings" in it.packageName) 2 else 0) + (if (it.isOngoing) 1 else 0) }
+        val sb = StringBuilder("Pulse diagnostics · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}\n")
+        val rank = android.service.notification.NotificationListenerService.Ranking()
+        for (sbn in list) {
+            val n = sbn.notification
+            val e = n.extras
+            val imp = if (currentRanking?.getRanking(sbn.key, rank) == true) rank.importance else -1
+            sb.append("\n■ ").append(sbn.packageName)
+            sb.append("\n ongoing=").append(sbn.isOngoing).append(" category=").append(n.category)
+            sb.append(" template=").append(e.getString(android.app.Notification.EXTRA_TEMPLATE)?.substringAfterLast('$'))
+            sb.append(" customView=").append(n.contentView != null || n.bigContentView != null)
+            sb.append("\n title='").append(e.getCharSequence(android.app.Notification.EXTRA_TITLE)).append("'")
+            sb.append(" text='").append(e.getCharSequence(android.app.Notification.EXTRA_TEXT)).append("'")
+            e.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.let { sb.append(" sub='").append(it).append("'") }
+            e.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.let { sb.append(" big='").append(it).append("'") }
+            val pm = e.getInt(android.app.Notification.EXTRA_PROGRESS_MAX, 0)
+            if (pm > 0) sb.append(" progress=").append(e.getInt(android.app.Notification.EXTRA_PROGRESS, 0)).append("/").append(pm)
+            if (e.getBoolean(android.app.Notification.EXTRA_SHOW_CHRONOMETER)) sb.append(" chrono countdown=").append(e.getBoolean(android.app.Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+            // Every extra key (Samsung Live Notifications hide the real content here).
+            fun dump(b: android.os.Bundle?, indent: String, depth: Int) {
+                if (b == null || depth > 3) return
+                for (k in b.keySet().sorted()) {
+                    if (k in setOf("android.appInfo", "android.reduced.images", "android.largeIcon", "android.icon")) continue
+                    val v = runCatching { b.get(k) }.getOrNull()
+                    val shown = when (v) {
+                        null -> "null"
+                        is android.os.Bundle -> "{bundle}"
+                        is CharSequence -> "'" + v.toString().take(80) + "'"
+                        is Array<*> -> v.take(6).joinToString(prefix = "[", postfix = "]") { it?.toString()?.take(40) ?: "null" }
+                        is android.graphics.Bitmap, is android.graphics.drawable.Icon -> "(image)"
+                        is android.os.Parcelable -> v.javaClass.simpleName
+                        else -> v.toString().take(60)
+                    }
+                    sb.append("\n").append(indent).append(k).append(" = ").append(shown)
+                    if (v is android.os.Bundle) dump(v, "$indent  ", depth + 1)
+                }
+            }
+            if (sbn.isOngoing || "oneconnect" in sbn.packageName) dump(e, "   · ", 0)
+            runCatching { com.day.auraglass.core.liveactivities.RemoteViewsReader.read(this, sbn) }.getOrNull()?.let { f ->
+                if (f.texts.isNotEmpty()) sb.append("\n layout texts=").append(f.texts.take(8))
+            }
+            val (who, act) = runCatching { r.dryRun(sbn, imp) }.getOrElse { "error: ${it.message}" to null }
+            sb.append("\n → ").append(who).append(act?.let { " · kind=${it.kind} title='${it.title}' trailing='${it.compactTrailing}'" } ?: "")
+            sb.append('\n')
+        }
+        if (list.isEmpty()) sb.append("\n(no notifications right now)")
+        return sb.toString()
+    }
+
     companion object {
         /** The connected listener (same process), used by other parts of the app. */
         @Volatile

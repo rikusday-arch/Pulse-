@@ -450,16 +450,17 @@ class IslandView(
         motion.morph.target = if (expandedLike) 1f else 0f
         motion.deck.target = if (state.mode == Mode.DECK) 1f else 0f
         if (state.mode == Mode.SPLIT) {
-            motion.bubbleRadius.target = compactH / 2f
-            motion.bubbleOffset.target = motion.width.target / 2f + dp(8f) + compactH / 2f
+            // Slightly smaller bubble, tucked closer, so it stays clear of the status-bar icons.
+            motion.bubbleRadius.target = compactH * 0.43f
+            motion.bubbleOffset.target = motion.width.target / 2f + dp(6f) + compactH * 0.43f
         } else {
             motion.bubbleRadius.target = 0f
             motion.bubbleOffset.target = 0f
         }
         // Trio: the third activity gets its own bubble on the left.
         if (state.mode == Mode.SPLIT && state.queue.isNotEmpty()) {
-            motion.bubble2Radius.target = compactH / 2f
-            motion.bubble2Offset.target = -(motion.width.target / 2f + dp(8f) + compactH / 2f)
+            motion.bubble2Radius.target = compactH * 0.43f
+            motion.bubble2Offset.target = -(motion.width.target / 2f + dp(6f) + compactH * 0.43f)
         } else {
             motion.bubble2Radius.target = 0f
             motion.bubble2Offset.target = 0f
@@ -501,7 +502,7 @@ class IslandView(
         }
         // Reserve room for the widest value this activity can show, so digits never get clipped.
         if (a.kind == ActivityKind.DOWNLOAD) trailing = max(trailing, compactPaint.measureText("100%"))
-        if (a.countdownEndElapsed != null || a.chronometerStartWall != null) {
+        if ((a.countdownEndElapsed != null || a.chronometerStartWall != null) && !duo && !trio) {
             trailing = max(trailing, compactPaint.measureText(if (trailingText.length > 5) "0:00:00" else "00:00"))
         }
         val gap = max(camD, dp(16f))
@@ -509,8 +510,9 @@ class IslandView(
             a.kind == ActivityKind.ALARM || a.kind == ActivityKind.CAST ||
             a.kind == ActivityKind.WORKOUT || a.kind == ActivityKind.POWERSHARE ||
             a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.PAYMENT
-        val wing = if (scene) max(max(leading, trailing), dp(40f)) else max(leading, trailing)
-        val w = gap + 2f * (wing + dp(22f))
+        val sharing = duo || trio                       // a bubble next to it: keep the pill tight
+        val wing = if (scene) max(max(leading, trailing), dp(if (sharing) 30f else 40f)) else max(leading, trailing)
+        val w = gap + 2f * (wing + dp(if (sharing) 15f else 22f))
         // Width setting scales the shape but never squeezes the content below what it needs.
         return (w * config.widthScale.coerceAtLeast(1f)).coerceIn(minW, max(minW, maxW * config.widthScale.coerceAtLeast(1f)))
     }
@@ -1850,10 +1852,21 @@ class IslandView(
 
     private fun trailingFor(a: LiveActivity, now: Long): String {
         val end = a.countdownEndElapsed
+        if (end != null && a.kind == ActivityKind.APPLIANCE) return minutesLeft(end - now)
         if (end != null) return formatTime((end - now).coerceAtLeast(0L), roundUp = true)
         val start = a.chronometerStartWall
         if (start != null) return formatTime(System.currentTimeMillis() - start, roundUp = false)
         return a.compactTrailing
+    }
+
+    /** Appliances run for an hour or more: "1h 23m", "23 min", never ticking seconds. */
+    private fun minutesLeft(ms: Long): String {
+        val mins = ((ms.coerceAtLeast(0L) + 59_999L) / 60_000L)
+        return when {
+            mins >= 60 -> "${mins / 60}h ${mins % 60}m"
+            mins >= 1 -> "$mins min"
+            else -> "Almost done"
+        }
     }
 
     private fun formatTime(ms: Long, roundUp: Boolean): String {

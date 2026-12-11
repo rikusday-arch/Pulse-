@@ -99,6 +99,22 @@ class MainActivity : Activity() {
         aurora?.running = true
         if (showcaseWanted) showcase?.start()
         safely { renderSetup(); renderStatus() }
+        Updates.check(this, force = false) { info -> showUpdate(info) }
+    }
+
+    /** Empty until GitHub has a newer Pulse; then an "Update available" card sits on Home. */
+    private val updateSlot by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
+
+    private fun showUpdate(info: Updates.Info?) {
+        updateSlot.removeAllViews()
+        if (info == null || isFinishing) return
+        val c = card("Update available · ${info.versionName}", info.notes.ifBlank { "A new version of Pulse is ready." })
+        c.addView(pill("Update", filled = true) {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apk)))
+            }.onFailure { Toast.makeText(this, "Couldn't open the download", Toast.LENGTH_SHORT).show() }
+        })
+        updateSlot.addView(c)
     }
 
     override fun onPause() {
@@ -146,11 +162,18 @@ class MainActivity : Activity() {
             }
         }
         val crash = CrashGuard.read(this)
-        pages += page({ crash?.let { crashBanner(it) } }, { hero() }, { mirrorCard() }, { setupCard() })
+        pages += page({ crash?.let { crashBanner(it) } }, { updateSlot }, { hero() }, { mirrorCard() }, { setupCard() })
         pages += page({ sectionHeader("Style", "Shape, motion and glass — watch the island change live.") }, { miniMirror() }, { customizeCard() }, { glassCard() })
         pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { priorityCard() })
         pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of One UI.") }, { behaviourCard() }, { appsCard() }, { feedbackCard() }, {
-            text("Pulse 4.0", 12f, white45).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) }
+            text("Pulse ${versionName()}", 12f, white45).apply {
+                gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, dp(18f))
+                var taps = 0
+                setOnClickListener {
+                    taps++
+                    if (taps >= 5) { taps = 0; showDiagnostics() }
+                }
+            }
         })
         pages.forEachIndexed { i, pg ->
             pg.visibility = if (i == 0) View.VISIBLE else View.GONE
@@ -301,11 +324,34 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 
+    /** Hidden: lists what every live notification contains, with a Copy button. */
+    private fun showDiagnostics() {
+        val report = com.day.auraglass.overlay.IslandNotificationListener.instance?.diagnose()
+            ?: "Notification access is off — turn it on in Setup first."
+        val tv = TextView(this).apply {
+            text = report; setTextColor(0xFFE5E5EA.toInt()); textSize = 11f; setTextIsSelectable(true)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(12f)); typeface = android.graphics.Typeface.MONOSPACE
+        }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Diagnostics")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Copy") { _, _ -> copy(report) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     /** Ideas and bug reports go straight to the developer by email. */
     private fun feedbackCard(): View {
         val c = card("Ideas & bugs", "Got a feature idea or found a bug? Email $SUPPORT_EMAIL")
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(pill("Suggest a feature", filled = true) { emailDeveloper("Pulse feature idea", "") }, gap())
+        c.addView(pill("Check for updates", filled = false) {
+            Toast.makeText(this, "Checking…", Toast.LENGTH_SHORT).show()
+            Updates.check(this, force = true) { info ->
+                showUpdate(info)
+                Toast.makeText(this, if (info == null) "Pulse is up to date" else "Update ${info.versionName} available — see Home", Toast.LENGTH_LONG).show()
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
         row.addView(pill("Report a bug", filled = false) {
             emailDeveloper("Pulse bug report", "What happened:\n\n\nPhone: ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} · Pulse ${versionName()}")
         }, gap())
