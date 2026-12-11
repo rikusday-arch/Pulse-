@@ -14,7 +14,9 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-Get the latest APK from the **[Releases](../../releases)** page and install it. You may need to allow "Install unknown apps" for your browser or file manager.
+**[⬇ Download Pulse 4.0 (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse-4.0.apk)**
+
+Open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings.
 
 ## What it shows
 
