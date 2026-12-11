@@ -2,9 +2,15 @@
 
 <img src="docs/icon.png" width="128" alt="Pulse icon">
 
-**A Dynamic Island for Android, made for the Samsung Galaxy S25 Ultra.**
+**A Dynamic Island for any Android phone.**
 
 Pulse turns the area around your front camera into a living black island that shows what is happening on your phone right now: your music, calls, timers, downloads, workouts, directions, charging and more. It is built from scratch, with springy animations and a liquid-glass feel.
+
+## Requirements
+
+- Android 13 or newer
+- Works on any phone. It finds your front camera automatically (punch-hole, notch or none).
+- Wireless PowerShare and Galaxy Buds / Watch alerts need a Samsung phone.
 
 ## Download
 
@@ -41,7 +47,7 @@ Open Pulse and follow the setup steps:
 
 1. **Notification access**: lets Pulse see your live activities.
 2. **Accessibility**: draws the island around the camera. Pulse does not read what is on your screen.
-3. **Unrestricted battery**: stops One UI from putting Pulse to sleep.
+3. **Unrestricted battery**: stops your phone from putting Pulse to sleep.
 
 Optional: allow the **audio permission** for the beat-synced waveform. Pulse listens to the music that is *playing*, never the microphone.
 
@@ -51,9 +57,9 @@ Pulse works entirely on your phone. It has no internet access to send anything a
 
 ## Known limits
 
-- Samsung's Always On Display cannot show other apps' windows, so the island isn't visible on AOD.
-- Samsung Clock does not always share its timer data with other apps.
-- Samsung's own volume panel still appears.
+- Always On Display screens don't show other apps' windows, so the island isn't visible on AOD.
+- Some clock apps (like Samsung Clock) don't always share their timer data with other apps.
+- Some phone makers aggressively close background apps. Set Pulse's battery use to "Unrestricted".
 
 ## Ideas & bugs
 

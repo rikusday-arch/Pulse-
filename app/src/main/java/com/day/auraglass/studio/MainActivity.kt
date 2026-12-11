@@ -150,7 +150,7 @@ class MainActivity : Activity() {
         pages += page({ sectionHeader("Style", "Shape, motion and glass — watch the island change live.") }, { miniMirror() }, { customizeCard() }, { glassCard() })
         pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { priorityCard() })
         pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of One UI.") }, { behaviourCard() }, { appsCard() }, { feedbackCard() }, {
-            text("Pulse 4.0 · made for Galaxy", 12f, white45).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) }
+            text("Pulse 4.0", 12f, white45).apply { gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, 0) }
         })
         pages.forEachIndexed { i, pg ->
             pg.visibility = if (i == 0) View.VISIBLE else View.GONE
@@ -529,7 +529,7 @@ class MainActivity : Activity() {
         box.addView(step(1, "Allow restricted settings", "Installed the APK yourself? App info → ⋮ (top right) → Allow restricted settings. Without it, step 2 stays greyed out.", a11y, "App info") { Permissions.openAppInfo(this) })
         box.addView(step(2, "Turn on the island", "Accessibility → Installed apps → Pulse Island. Draws around your camera; it never reads your screen.", a11y, "Open") { Permissions.openAccessibility(this) })
         box.addView(step(3, "Notification access", "Feeds music, calls, workouts, timers, rides, flights, scores and Maps.", notif, "Open") { Permissions.openNotificationAccess(this) })
-        box.addView(step(4, "Unrestricted battery", "Stops One UI from sleeping Pulse. Idle, it draws nothing at all.", battery, "Allow") { Permissions.openBattery(this) })
+        box.addView(step(4, "Unrestricted battery", "Stops your phone from sleeping Pulse. Idle, it draws nothing at all.", battery, "Allow") { Permissions.openBattery(this) })
         val bt = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         box.addView(step(5, "Bluetooth (optional)", "Shows your Galaxy Buds or watch connecting, with battery.", bt, "Allow") {
             requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 7)
