@@ -1,0 +1,2199 @@
+package com.day.auraglass.overlay
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import com.day.auraglass.core.graphics.Glyph
+import com.day.auraglass.core.graphics.GlyphPainter
+import com.day.auraglass.core.liveactivities.PendingIntents
+import com.day.auraglass.core.orchestrator.ActivityKind
+import com.day.auraglass.core.orchestrator.ActivityOrchestrator
+import com.day.auraglass.core.orchestrator.ActivityOrchestrator.Mode
+import com.day.auraglass.core.orchestrator.ArtStyle
+import com.day.auraglass.core.orchestrator.IslandAction
+import com.day.auraglass.core.orchestrator.LiveActivity
+import com.day.auraglass.core.orchestrator.SeekInfo
+import com.day.auraglass.core.physics.CutoutGeometry
+import com.day.auraglass.core.physics.GestureController
+import com.day.auraglass.core.physics.IslandMotion
+import com.day.auraglass.core.physics.Spring
+import com.day.auraglass.core.shaders.GlassFrame
+import com.day.auraglass.core.shaders.LiquidGlassMaterial
+import com.day.auraglass.settings.AuraConfig
+import com.day.auraglass.settings.AuraSettings
+import com.day.auraglass.settings.IslandThemes
+import com.day.auraglass.core.Subscription
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * The island. One View, one AGSL pass for the glass, Canvas for content.
+ *
+ * Coordinates: x = width/2 is always the lens centre (the window is centred on the lens),
+ * y is real screen y (the window starts at the very top). So the window can grow and shrink
+ * around the animation without the content ever shifting.
+ *
+ * Frame pacing: Choreographer callbacks only while springs move (120 Hz on LTPO panels);
+ * a 30 fps trickle when only an equalizer/liquid animates; nothing at all when still.
+ */
+class IslandView(
+    context: Context,
+    private val orchestrator: ActivityOrchestrator,
+    private val previewMode: Boolean,
+) : View(context), Choreographer.FrameCallback, GestureController.Callbacks {
+
+    interface Host {
+        /** Island bounds in screen pixels: the invisible touch window is moved to exactly here. */
+        fun onTouchBounds(left: Int, top: Int, right: Int, bottom: Int)
+        fun onReadyToDetach()
+        fun performGlobal(action: Int)
+    }
+
+    var host: Host? = null
+
+    private val density = resources.displayMetrics.density
+    private fun dp(v: Float): Float = v * density
+    private fun sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    var geometry: CutoutGeometry = CutoutGeometry.preview(360f * resources.displayMetrics.density, resources.displayMetrics.density)
+        set(value) {
+            field = value
+            retarget()
+        }
+
+    private var config: AuraConfig = AuraSettings.config.value
+    private var state: ActivityOrchestrator.State = orchestrator.state.value
+    private val material = LiquidGlassMaterial()
+    private val frame = GlassFrame()
+    private val motion = IslandMotion()
+    private val shackle = Spring(0f, 260f, 0.42f, 0.002f, 0.02f)
+    private val padlockPath = Path()
+    private val scenes = IslandScenes(resources.displayMetrics.density)
+    /** When the current wordless event / unlock film started (uptime ms). */
+    private var eventStart = 0L
+    private var eventKey: String? = null
+    private var unlockStart = 0L
+    private var drawnRadius = 0f
+    private val shownProgress = HashMap<String, Float>()
+    private val timerTotals = HashMap<String, Long>()
+    private var privacyChangedAt = 0L
+    private var privacyShown = 0f
+    // ── Music card life ──
+    private var mediaArtScale = 1f
+    private var mediaPlayMorph = 1f           // 0 = play icon, 1 = pause icon
+    private var mediaWave = 1f                // waveform amplitude (flattens when paused)
+    private var mediaTrackKey: String? = null
+    private var trackChangeAt = 0L
+    private val skipAt = HashMap<String, Long>()
+    private var mediaAnimUntil = 0L
+    private val doneAt = HashMap<String, Long>()
+    private val haptics = Haptics(context)
+    private val gestures = GestureController(context, this)
+    private val subscriptions = ArrayList<Subscription>()
+    private val secondTick = object : Runnable {
+        override fun run() {
+            orchestrator.tick()
+            if (hasTimeBasedContent()) retarget()
+            postDelayed(this, 1_000L)
+        }
+    }
+
+    private var frameScheduled = false
+    private var lowRatePending = false
+    private var lastFrameNanos = 0L
+    private var ambientTime = 0f
+    private var ambientBoostUntil = 0L
+
+    private val monetA = context.getColor(android.R.color.system_accent1_300)
+    private val monetB = context.getColor(android.R.color.system_accent3_300)
+    private var glowA = monetA
+    private var glowB = monetB
+    private var targetGlowA = monetA
+    private var targetGlowB = monetB
+
+    // Geometry of the last drawn frame, for hit-testing.
+    private val mainRect = RectF()
+    private val tmpRect = RectF()
+    private var bubbleCx = 0f
+    private var bubbleCy = 0f
+    private var bubbleDrawnR = 0f
+    private var bubble2Cx = 0f
+    private var bubble2DrawnR = 0f
+    private var downOnBubble2 = false
+    private var pressedKey: String? = null
+
+    /** Rolling digits: per text slot, the previous value and when it changed. */
+    private class Roll(var prev: String, var cur: String, var at: Long)
+    private val rolls = HashMap<String, Roll>()
+    private val expandedNode = RenderNode("aura-expanded")
+    private val compactNode = RenderNode("aura-compact")
+    private var shakeStart = 0L
+    private val lastRemaining = HashMap<String, Long>()
+    private var rollActiveUntil = 0L
+
+    private sealed interface Hit {
+        val rect: RectF
+    }
+    private class ActionHit(override val rect: RectF, val action: IslandAction) : Hit
+    private class SeekHit(override val rect: RectF, val seek: SeekInfo) : Hit
+    private class RowHit(override val rect: RectF, val id: String) : Hit
+
+    private val hits = ArrayList<Hit>()
+    private var downOnBubble = false
+    private var downSeek: SeekHit? = null
+    private var scrubFraction = -1f
+    private var stretchCrossed = false
+    private var peeking = false
+    private var docked = false
+    private var lastFullscreen = false
+    private var dragging = false
+
+    // ── Paint ──────────────────────────────────────────────────────────
+    private val semibold = Typeface.create(Typeface.SANS_SERIF, 600, false)
+    private val regular = Typeface.create(Typeface.SANS_SERIF, 400, false)
+    private fun textPaint(tf: Typeface, sizeSp: Float, color: Int) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = tf
+        textSize = sp(sizeSp)
+        this.color = color
+        fontFeatureSettings = "'tnum'"       // tabular numerals: timers and scores never jitter
+        letterSpacing = -0.01f
+    }
+
+    private val compactPaint = textPaint(semibold, 14f, Color.WHITE)
+    private val titlePaint = textPaint(semibold, 17f, Color.WHITE).apply { letterSpacing = -0.015f }
+    private val subPaint = textPaint(regular, 14f, 0x8CEBEBF5.toInt())
+    private val bigPaint = textPaint(Typeface.create(Typeface.SANS_SERIF, 650, false), 25f, Color.WHITE).apply { letterSpacing = -0.03f }
+    private val hugePaint = textPaint(Typeface.create(Typeface.SANS_SERIF, 650, false), 32f, Color.WHITE).apply { letterSpacing = -0.035f }
+    private val smallPaint = textPaint(regular, 12f, 0x88FFFFFF.toInt())
+    private val metricPaint = textPaint(semibold, 18f, Color.WHITE)
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val whiteTint = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+    private val clipPath = Path()
+    private val wavePath = Path()
+    private val dst = RectF()
+
+    private val lowRateTick = Runnable {
+        lowRatePending = false
+        doFrame(System.nanoTime())
+    }
+    private val peekRunnable = Runnable {
+        if (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT) {
+            peeking = true
+            orchestrator.expand()
+        }
+    }
+
+    init {
+        motion.tune(config.bounciness, config.speed)
+        haptics.enabled = config.haptics
+    }
+
+    // ── Lifecycle ──────────────────────────────────────────────────────
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Emerge out of the lens instead of popping in.
+        val seed = max(geometry.cameraRadius * 2f, dp(8f))
+        motion.width.snapTo(seed)
+        motion.height.snapTo(seed)
+        motion.radius.snapTo(seed / 2f)
+        motion.bubbleOffset.snapTo(0f)
+        motion.bubbleRadius.snapTo(0f)
+        motion.morph.snapTo(0f)
+        motion.deck.snapTo(0f)
+        subscriptions += orchestrator.state.observe { submit(it) }
+        subscriptions += orchestrator.events.observe { onIslandEvent(it) }
+        subscriptions += AuraSettings.config.observe { applyConfig(it) }
+        subscriptions += com.day.auraglass.core.liveactivities.Privacy.mic.observe { post { privacyChangedAt = SystemClock.uptimeMillis(); scheduleFrame() } }
+        subscriptions += com.day.auraglass.core.liveactivities.Privacy.camera.observe { post { privacyChangedAt = SystemClock.uptimeMillis(); scheduleFrame() } }
+        postDelayed(secondTick, 1_000L)
+        updateSensors()
+    }
+
+    private val light by lazy { AmbientLight(context) }
+
+    /** Light sensor and beat meter only run while they can actually be seen. */
+    private fun updateSensors() {
+        val live = !previewMode && isAttachedToWindow && !sleeping
+        if (live) light.start() else light.stop()
+        val wantBeat = live && config.beatWaveform &&
+            state.stack.any { it.kind == ActivityKind.MEDIA && it.equalizer }
+        if (wantBeat) BeatMeter.start(context) else if (!previewMode) BeatMeter.stop()
+    }
+
+    override fun onDetachedFromWindow() {
+        if (!previewMode) {
+            light.stop()
+            BeatMeter.stop()
+        }
+        subscriptions.forEach { it.cancel() }
+        subscriptions.clear()
+        removeCallbacks(secondTick)
+        Choreographer.getInstance().removeFrameCallback(this)
+        removeCallbacks(lowRateTick)
+        removeCallbacks(peekRunnable)
+        frameScheduled = false
+        lowRatePending = false
+        lastFrameNanos = 0L
+        gestures.release()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (previewMode && w > 0) geometry = CutoutGeometry.preview(w.toFloat(), density)
+    }
+
+    /**
+     * Screen off: stop animating and jump straight to the final state, so the island is already
+     * in place (no slow fade or grow) the instant the screen wakes.
+     */
+    private val powerManager = context.getSystemService(android.os.PowerManager::class.java)
+    private var powerSaveCheckedAt = 0L
+    private var powerSaveCached = false
+    private val powerSave: Boolean
+        get() {
+            val now = SystemClock.uptimeMillis()
+            if (now - powerSaveCheckedAt > 5_000L) {
+                powerSaveCheckedAt = now
+                powerSaveCached = powerManager?.isPowerSaveMode == true
+            }
+            return powerSaveCached
+        }
+
+    var sleeping = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                removeCallbacks(lowRateTick)
+                lowRatePending = false
+                motion.snapAll()
+                shackle.snapTo(shackle.target)
+                lastFrameNanos = 0L
+            }
+            invalidate()
+            if (!value) scheduleFrame()
+            updateSensors()
+        }
+
+    fun setDocked(value: Boolean) {
+        if (docked == value) return
+        docked = value
+        if (!value) visibility = VISIBLE
+        motion.dock.target = if (value) 0f else 1f
+        scheduleFrame()
+    }
+
+    private fun applyConfig(c: AuraConfig) {
+        config = c
+        motion.tune(c.bounciness, c.speed)
+        haptics.enabled = c.haptics
+        updateGlowTargets()
+        retarget()
+    }
+
+    private fun submit(s: ActivityOrchestrator.State) {
+        val old = state
+        state = s
+        updateSensors()
+        updateGlowTargets()
+        if (old.mode != s.mode || old.primary?.id != s.primary?.id || old.expanded?.id != s.expanded?.id) {
+            ambientBoostUntil = SystemClock.uptimeMillis() + 2_200L
+        }
+        if (old.mode != Mode.EXPANDED && s.mode == Mode.EXPANDED && !previewMode) haptics.expand()
+        val newPrimary = s.primary
+        if (newPrimary != null && old.primary?.id != newPrimary.id && old.primary != null) {
+            motion.swap.snapTo(0f)          // cross-slide the pill's content
+            motion.swap.target = 1f
+        }
+        if (newPrimary != null && old.stack.none { it.id == newPrimary.id } && s.mode != Mode.EXPANDED) {
+            // A brand-new arrival: the glass bulges like a drop landing, then settles.
+            motion.width.addVelocity(dp(420f))
+            motion.height.addVelocity(dp(110f))
+        }
+        val ev = s.stack.firstOrNull { it.kind == ActivityKind.SYSTEM_EVENT && it.variant.isNotEmpty() }
+        val evKey = ev?.let { it.variant + "|" + it.announceKey }
+        if (evKey != null && evKey != eventKey) eventStart = SystemClock.uptimeMillis()
+        eventKey = evKey
+        val lock = s.primary?.takeIf { it.kind == ActivityKind.LOCK }
+        if (lock != null) {
+            val open = lock.title == "Unlocked"
+            if (open && (old.primary?.kind != ActivityKind.LOCK || old.primary?.title != "Unlocked")) unlockStart = SystemClock.uptimeMillis()
+            if (old.primary?.kind != ActivityKind.LOCK) shackle.snapTo(0f)
+            if (open && shackle.target < 1f) {
+                // Let the square grow first, then pop the shackle.
+                postDelayed({
+                    shackle.target = 1f
+                    if (!previewMode) haptics.click()
+                    scheduleFrame()
+                }, 60L)
+            } else if (!open) {
+                shackle.target = 0f
+            }
+        }
+        retarget()
+    }
+
+    private fun updateGlowTargets() {
+        val s = state
+        val focus = s.expanded ?: s.primary
+        val urgent = focus != null && focus.id in s.urgentIds
+        val themed = IslandThemes.colors(config.theme)
+        when {
+            urgent -> {
+                targetGlowA = 0xFFFF453A.toInt()
+                targetGlowB = 0xFFFF9F0A.toInt()
+            }
+            themed != null -> {
+                targetGlowA = themed.first
+                targetGlowB = themed.second
+            }
+            config.theme == "AUTO" && focus != null && focus.accent != 0 -> {
+                targetGlowA = focus.accent
+                targetGlowB = if (focus.accent2 != 0) focus.accent2 else monetB
+            }
+            else -> {
+                targetGlowA = monetA
+                targetGlowB = monetB
+            }
+        }
+        scheduleFrame()
+    }
+
+    private val idle: Boolean get() = state.mode == Mode.DORMANT && config.alwaysOn
+
+    private fun onIslandEvent(e: ActivityOrchestrator.Event) {
+        when (e) {
+            is ActivityOrchestrator.Event.Arrived -> if (!previewMode) haptics.tick()
+            is ActivityOrchestrator.Event.Promoted -> if (!previewMode) haptics.thud()
+            else -> Unit
+        }
+    }
+
+    // ── Targets ────────────────────────────────────────────────────────
+    private fun compactHeight() = geometry.compactHeight * config.pillScale
+    private fun pillTop() = geometry.compactCenterY - compactHeight() / 2f
+
+    private fun retarget() {
+        val g = geometry
+        val compactH = compactHeight()
+        val camD = g.cameraRadius * 2f
+        // S25 Ultra ≈ 411 dp wide → 387 dp card with an even 12 dp margin each side.
+        val expandedW = min(g.screenWidth - dp(24f), dp(440f))
+        val p = state.primary
+        when (state.mode) {
+            Mode.DORMANT -> when {
+                !config.alwaysOn -> {
+                    val s = if (g.hasCutout) camD + dp(1f) else 0f
+                    setShape(s, s, s / 2f)
+                }
+                config.idleStyle == "RING" -> {
+                    val s = max(camD + dp(10f), dp(24f)) * config.pillScale
+                    setShape(s, s, s / 2f)
+                }
+                else -> {
+                    val w = max(compactH * 2.7f, camD + dp(48f)) * config.widthScale
+                    setShape(w, compactH, compactH / 2f * config.roundness)
+                }
+            }
+            Mode.COMPACT, Mode.SPLIT -> {
+                val lock = p?.takeIf { it.kind == ActivityKind.LOCK }
+                when {
+                    // Unlock: the pill swells into a rounded square while the padlock springs open.
+                    // Locked and unlocking both stay inside the normal pill (fixed room for the padlock).
+                    lock != null -> {
+                        val w = max(compactH * 2.9f, camD + dp(60f)) * config.widthScale.coerceAtLeast(1f)
+                        setShape(w, compactH, compactH / 2f * config.roundness)
+                    }
+                    else -> setShape(compactWidth(p, compactH, camD), compactH, compactH / 2f * config.roundness)
+                }
+            }
+            Mode.EXPANDED -> {
+                val h = expandedHeight(state.expanded ?: p, compactH)
+                setShape(expandedW, h, min(dp(18f), h / 2f) * config.roundness.coerceAtLeast(0.35f))
+            }
+            Mode.DECK -> {
+                val h = contentTop(pillTop()) - pillTop() + state.stack.size * dp(60f) + dp(12f)
+                setShape(expandedW, h, dp(16f) * config.roundness.coerceAtLeast(0.35f))
+            }
+        }
+        val expandedLike = state.mode == Mode.EXPANDED || state.mode == Mode.DECK
+        motion.morph.target = if (expandedLike) 1f else 0f
+        motion.deck.target = if (state.mode == Mode.DECK) 1f else 0f
+        if (state.mode == Mode.SPLIT) {
+            motion.bubbleRadius.target = compactH / 2f
+            motion.bubbleOffset.target = motion.width.target / 2f + dp(8f) + compactH / 2f
+        } else {
+            motion.bubbleRadius.target = 0f
+            motion.bubbleOffset.target = 0f
+        }
+        // Trio: the third activity gets its own bubble on the left.
+        if (state.mode == Mode.SPLIT && state.queue.isNotEmpty()) {
+            motion.bubble2Radius.target = compactH / 2f
+            motion.bubble2Offset.target = -(motion.width.target / 2f + dp(8f) + compactH / 2f)
+        } else {
+            motion.bubble2Radius.target = 0f
+            motion.bubble2Offset.target = 0f
+        }
+        updateTouchBounds()
+        scheduleFrame()
+    }
+
+    private fun setShape(w: Float, h: Float, r: Float) {
+        val opening = h > motion.height.value + dp(2f) || (h >= motion.height.value - dp(2f) && w > motion.width.value + dp(2f))
+        motion.direction(opening)
+        motion.width.target = w
+        motion.height.target = h
+        motion.radius.target = r
+    }
+
+    private fun compactWidth(a: LiveActivity?, compactH: Float, camD: Float): Float {
+        val trio = state.queue.isNotEmpty()
+        val duo = state.secondary != null
+        // One activity: the pill may grow so its text is never cut. More: everyone slims down.
+        val maxW = geometry.screenWidth * when {
+            trio -> 0.28f
+            duo -> 0.34f
+            else -> 0.56f
+        }
+        val minW = compactH * 2.6f
+        if (a == null) return minW
+        val icon = compactH * 0.62f
+        val leading = when {
+            a.kind == ActivityKind.NAVIGATION && a.compactLeading.isNotBlank() -> icon * 0.9f + dp(5f) + compactPaint.measureText(a.compactLeading)
+            a.compactLeading.isNotBlank() -> compactPaint.measureText(a.compactLeading)
+            else -> icon
+        }
+        val trailingText = trailingFor(a, SystemClock.elapsedRealtime())
+        var trailing = when {
+            a.equalizer && trailingText.isBlank() -> dp(21f)
+            trailingText.isNotBlank() -> compactPaint.measureText(trailingText)
+            else -> icon
+        }
+        // Reserve room for the widest value this activity can show, so digits never get clipped.
+        if (a.kind == ActivityKind.DOWNLOAD) trailing = max(trailing, compactPaint.measureText("100%"))
+        if (a.countdownEndElapsed != null || a.chronometerStartWall != null) {
+            trailing = max(trailing, compactPaint.measureText(if (trailingText.length > 5) "0:00:00" else "00:00"))
+        }
+        val gap = max(camD, dp(16f))
+        val scene = (a.kind == ActivityKind.SYSTEM_EVENT && a.variant.isNotEmpty()) || a.kind == ActivityKind.CHARGING ||
+            a.kind == ActivityKind.ALARM || a.kind == ActivityKind.CAST ||
+            a.kind == ActivityKind.WORKOUT || a.kind == ActivityKind.POWERSHARE ||
+            a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.PAYMENT
+        val wing = if (scene) max(max(leading, trailing), dp(40f)) else max(leading, trailing)
+        val w = gap + 2f * (wing + dp(22f))
+        // Width setting scales the shape but never squeezes the content below what it needs.
+        return (w * config.widthScale.coerceAtLeast(1f)).coerceIn(minW, max(minW, maxW * config.widthScale.coerceAtLeast(1f)))
+    }
+
+    private fun hasBar(a: LiveActivity): Boolean =
+        a.seek != null || a.progress != null || (a.countdownEndElapsed != null && (a.countdownTotalMs ?: 0L) > 0L)
+
+    // ── Expanded layout metrics (shared by drawing and sizing, so content always fits) ──
+    private val padX get() = dp(22f)
+    private val artSize get() = dp(56f)
+
+    /** First content row starts just below the camera lens, never under it. */
+    private fun contentTop(top: Float): Float =
+        max(top + dp(14f), geometry.cameraCenterY + geometry.cameraRadius + dp(6f))
+
+    private fun expandedHeight(a: LiveActivity?, compactH: Float): Float {
+        val top = pillTop()
+        if (a == null) return compactH
+        var y = contentTop(top)
+        when (a.kind) {
+            ActivityKind.DOWNLOAD -> {
+                y += artSize + dp(18f) + dp(22f)
+                if (a.actions.isNotEmpty()) y += dp(14f) + dp(44f)
+            }
+            ActivityKind.CHARGING -> y += dp(66f)
+            else -> {
+                y += artSize
+                if (a.metrics.isNotEmpty()) y += dp(16f) + dp(44f)
+                if (hasBar(a)) y += dp(16f) + if (a.seek != null) dp(22f) else dp(6f)
+                if (a.actions.isNotEmpty()) y += dp(14f) + dp(56f)
+            }
+        }
+        return y + dp(18f) - top
+    }
+
+    private var lastBounds = IntArray(4)
+
+    /** Tell the host where the island will be at rest, so the touch window hugs it. */
+    private fun updateTouchBounds() {
+        if (previewMode || dragging) return
+        if (state.mode == Mode.DORMANT && state.tucked > 0) {
+            val cx0 = centerX()
+            val half = dp(30f)
+            val b = intArrayOf((cx0 - half).roundToInt(), (pillTop() - dp(4f)).roundToInt().coerceAtLeast(0),
+                (cx0 + half).roundToInt(), (pillTop() + motion.height.target + dp(10f)).roundToInt())
+            if (!b.contentEquals(lastBounds)) {
+                lastBounds = b
+                host?.onTouchBounds(b[0], b[1], b[2], b[3])
+            }
+            return
+        }
+        if (state.mode == Mode.DORMANT) {
+            // Empty island: no touch area at all, so taps go straight to the status bar / app beneath.
+            val off = intArrayOf(-40, -40, -39, -39)
+            if (!off.contentEquals(lastBounds)) {
+                lastBounds = off
+                host?.onTouchBounds(off[0], off[1], off[2], off[3])
+            }
+            return
+        }
+        val cx = centerX()
+        val pad = dp(6f)
+        val halfW = maxOf(
+            motion.width.target / 2f,
+            motion.bubbleOffset.target + motion.bubbleRadius.target,
+            -motion.bubble2Offset.target + motion.bubble2Radius.target,
+        ) + pad
+        val l = (cx - halfW - (if (state.tucked > 0) dp(18f) else 0f)).roundToInt()
+        val t = (pillTop() - dp(4f)).roundToInt().coerceAtLeast(0)
+        val r = (cx + halfW).roundToInt()
+        val b = (pillTop() + motion.height.target + pad).roundToInt()
+        if (l == lastBounds[0] && t == lastBounds[1] && r == lastBounds[2] && b == lastBounds[3]) return
+        lastBounds = intArrayOf(l, t, r, b)
+        host?.onTouchBounds(l, t, r, b)
+    }
+
+    /** Lens centre in this view's coordinates (the live view spans the full screen width). */
+    private fun centerX(): Float = if (previewMode) width / 2f else geometry.cameraCenterX
+
+    // ── Frame loop ─────────────────────────────────────────────────────
+    private fun scheduleFrame() {
+        if (sleeping) {
+            // Keep state exact while dark; one cheap redraw so the first lit frame is right.
+            motion.snapAll()
+            shackle.snapTo(shackle.target)
+            invalidate()
+            return
+        }
+        if (frameScheduled || !isAttachedToWindow) return
+        removeCallbacks(lowRateTick)
+        lowRatePending = false
+        frameScheduled = true
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun scheduleLowRate(delayMs: Long = 33L) {
+        if (sleeping) return
+        if (lowRatePending || frameScheduled || !isAttachedToWindow) return
+        lowRatePending = true
+        postDelayed(lowRateTick, delayMs)
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        frameScheduled = false
+        val dt = if (lastFrameNanos == 0L) 1f / 120f else ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+        lastFrameNanos = frameTimeNanos
+        motion.step(dt)
+        shackle.step(dt)
+        ambientTime += dt
+        val k = 1f - exp(-dt * 5f)
+        glowA = lerpColor(glowA, targetGlowA, k)
+        glowB = lerpColor(glowB, targetGlowB, k)
+        invalidate()
+        when {
+            needsFullRate() -> scheduleFrame()
+            // Live content: 60 fps, or 30 fps when battery saver is on.
+            contentAnimating() -> scheduleLowRate(if (powerSave) 33L else 16L)
+            idle && config.idleBreathing -> {
+                motion.settle()
+                scheduleLowRate(66L)              // slow 15 fps breathing, nearly free
+            }
+            else -> onSettled()
+        }
+    }
+
+    private fun needsFullRate(): Boolean =
+        !motion.atRest || !shackle.isAtRest || previewMode || scrubFraction >= 0f ||
+            SystemClock.uptimeMillis() - shakeStart < 900L ||
+            SystemClock.uptimeMillis() < mediaAnimUntil ||
+            SystemClock.uptimeMillis() - privacyChangedAt < 700L ||
+            (eventKey != null && SystemClock.uptimeMillis() - eventStart < 4_200L) ||
+            (state.primary?.kind == ActivityKind.LOCK && SystemClock.uptimeMillis() - unlockStart < 2_600L) ||
+            SystemClock.uptimeMillis() < rollActiveUntil ||
+            SystemClock.uptimeMillis() < ambientBoostUntil || glowA != targetGlowA || glowB != targetGlowB
+
+    private fun contentAnimating(): Boolean {
+        if (state.mode == Mode.DORMANT || docked) return false
+        val focus = if (state.mode == Mode.EXPANDED) state.expanded ?: state.primary else state.primary
+        if (focus?.equalizer == true) return true
+        if (focus?.kind == ActivityKind.CHARGING) return true      // living battery, ~30 fps
+        if (focus?.kind == ActivityKind.DOWNLOAD) return true      // gliding progress bar
+        if (focus?.kind == ActivityKind.PAYMENT) return true
+        if (focus?.kind == ActivityKind.ALARM || focus?.kind == ActivityKind.CAST) return true
+        if (focus?.kind == ActivityKind.WORKOUT || focus?.kind == ActivityKind.POWERSHARE) return true
+        if (focus?.kind == ActivityKind.SYSTEM_EVENT && focus.variant.isNotEmpty()) return true
+        return state.urgentIds.isNotEmpty()
+    }
+
+    private fun hasTimeBasedContent(): Boolean =
+        state.stack.any { it.countdownEndElapsed != null || it.chronometerStartWall != null || it.seek != null }
+
+    private fun onSettled() {
+        lastFrameNanos = 0L
+        motion.settle()
+        updateTouchBounds()
+        if (state.mode == Mode.DORMANT && !config.alwaysOn && !previewMode) host?.onReadyToDetach()
+        if (docked && motion.dock.value <= 0.01f) visibility = INVISIBLE
+    }
+
+    // ── Drawing ────────────────────────────────────────────────────────
+    override fun onDraw(canvas: Canvas) {
+        frameCounter++
+        hits.clear()
+        val g = geometry
+        val now = SystemClock.elapsedRealtime()
+        val compactH = compactHeight()
+        val top = pillTop()
+        // Timer reached zero → the island shakes (decaying wobble), like iOS.
+        val shakeT = (SystemClock.uptimeMillis() - shakeStart) / 1000f
+        val shake = if (shakeT in 0f..0.9f) sin(shakeT * 46f) * dp(5f) * exp(-shakeT * 4.5f) else 0f
+        val cx = centerX() + shake
+        checkTimerFinished(now)
+        val lift = 1f + 0.05f * motion.lift.value
+        // Liquid: while the island races wider it thins (and vice versa), like a drop of mercury.
+        val squash = (motion.width.velocity / dp(2600f)).coerceIn(-0.14f, 0.14f)
+        val w = max(motion.width.value, 0f) * lift * (1f + squash * 0.25f)
+        val h = max(motion.height.value + motion.stretch.value, 0f) * lift * (1f - squash * 0.55f)
+        if (w < 1f || h < 1f) {
+            mainRect.setEmpty()
+            bubbleDrawnR = 0f
+            return
+        }
+        val r = min(max(motion.radius.value, 0f) * lift, min(w, h) / 2f)
+        drawnRadius = r
+        val mainCy = top + h / 2f
+        mainRect.set(cx - w / 2f, top, cx + w / 2f, top + h)
+        bubbleDrawnR = max(motion.bubbleRadius.value, 0f)
+        bubbleCx = cx + motion.bubbleOffset.value
+        bubble2DrawnR = max(motion.bubble2Radius.value, 0f)
+        bubble2Cx = cx + motion.bubble2Offset.value
+        bubbleCy = g.compactCenterY
+
+        val dock = motion.dock.value.coerceIn(0f, 1f)
+        if (dock <= 0.01f) return
+        val layer = if (dock < 0.99f) canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (dock * 255).roundToInt()) else -1
+
+        val boost = ((ambientBoostUntil - SystemClock.uptimeMillis()) / 2_200f).coerceIn(0f, 1f)
+        val morph = motion.morph.value.coerceIn(0f, 1f)
+        frame.viewWidth = width.toFloat()
+        frame.viewHeight = height.toFloat()
+        frame.mainCx = cx
+        frame.mainCy = mainCy
+        frame.halfW = w / 2f
+        frame.halfH = h / 2f
+        frame.radius = r
+        frame.bubbleX = bubbleCx
+        frame.bubbleY = bubbleCy
+        frame.bubbleR = bubbleDrawnR
+        frame.bubble2X = bubble2Cx
+        frame.bubble2Y = bubbleCy
+        frame.bubble2R = bubble2DrawnR
+        // Liquid neck only while bubbles are splitting off / merging; at rest they sit cleanly apart.
+        val split = (abs(motion.bubbleOffset.value - motion.bubbleOffset.target) + abs(motion.bubble2Offset.value - motion.bubble2Offset.target)) / dp(14f) +
+            (abs(motion.bubbleOffset.velocity) + abs(motion.bubble2Offset.velocity)) / dp(500f)
+        frame.goo = dp(2f) + dp(15f) * split.coerceIn(0f, 1f)
+        frame.cameraX = cx
+        frame.cameraY = g.cameraCenterY
+        frame.cameraR = if (g.hasCutout) g.cameraRadius else -100f
+        frame.time = ambientTime
+        frame.glow = if (config.glow <= 0.001f) 0f else if (idle) {
+            config.glow * (if (config.idleBreathing) 0.22f + 0.18f * sin(ambientTime * 1.4f) else 0.15f)
+        } else {
+            config.glow * (0.45f + 0.55f * morph + 0.5f * boost)
+        }
+        // Glass only shows while it moves: a specular edge that flares with speed, then fades to pure black.
+        val energy = (abs(motion.width.velocity) / dp(1600f) + abs(motion.height.velocity) / dp(1100f) +
+            abs(motion.bubbleOffset.velocity) / dp(900f) + abs(motion.stretch.value) / dp(26f) + motion.lift.value * 0.6f)
+            .coerceIn(0f, 1f)
+        frame.rim = config.rim * energy * (if (previewMode) 1f else light.step())
+        frame.dispersion = config.dispersion * 2.2f
+        frame.density = density
+        frame.colorA = glowA
+        frame.colorB = glowB
+        val margin = dp(12f)
+        frame.drawL = minOf(cx - w / 2f, bubbleCx - bubbleDrawnR, bubble2Cx - bubble2DrawnR) - margin
+        frame.drawR = max(cx + w / 2f, bubbleCx + bubbleDrawnR) + margin
+        frame.drawT = max(0f, top - margin)
+        frame.drawB = top + h + margin
+        material.draw(canvas, frame)
+
+        val p = state.primary
+        val compactAlpha = (1f - morph * 2.4f).coerceIn(0f, 1f)
+        if (p != null && compactAlpha > 0f) {
+            val blur = ((1f - compactAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(8f))
+            withBlur(canvas, compactNode, blur) { c ->
+                val z = 1f + morph * 0.35f              // content swells with the island as it opens
+                val sv = c.save()
+                c.scale(z, z, cx, mainCy)
+                drawCompact(c, p, cx, mainCy, w, compactH, compactAlpha, now)
+                c.restoreToCount(sv)
+            }
+        }
+        val secondary = state.secondary
+        if (secondary != null && bubbleDrawnR > dp(3f)) drawBubble(canvas, secondary, compactH, now, bubbleCx, bubbleDrawnR)
+        val third = state.queue.firstOrNull()
+        if (third != null && bubble2DrawnR > dp(3f)) drawBubble(canvas, third, compactH, now, bubble2Cx, bubble2DrawnR)
+
+        val deck = motion.deck.value.coerceIn(0f, 1f)
+        val expandedAlpha = ((morph - 0.5f) / 0.5f).coerceIn(0f, 1f)
+        if (expandedAlpha > 0f) {
+            val focus = state.expanded ?: p
+            if (deck < 0.5f && focus != null) {
+                val a = expandedAlpha * (1f - deck * 2f)
+                val sc = 0.9f + 0.1f * (1f - (1f - a) * (1f - a))
+                // iOS-style morph: content comes into focus (blur → sharp) as it grows in.
+                withBlur(canvas, expandedNode, (1f - a) * dp(16f)) { c ->
+                    val save = c.save()
+                    c.scale(sc, sc, cx, top)
+                    drawExpanded(c, focus, cx, top, w, compactH, a, now)
+                    c.restoreToCount(save)
+                }
+            }
+            if (deck > 0.01f) drawDeck(canvas, cx, top, w, compactH, expandedAlpha * deck, now)
+        }
+        drawPrivacyDot(canvas, cx, w, morph)
+        drawTuckDot(canvas, cx, w, morph)
+        if (layer >= 0) canvas.restoreToCount(layer)
+    }
+
+    /** iPhone-style indicator: green dot = camera in use, orange = microphone, just right of the island. */
+    private var tuckShown = 0f
+
+    /** Something is tucked into the camera: a small soft dot to the left of the island. */
+    private fun drawTuckDot(canvas: Canvas, cx: Float, w: Float, morph: Float) {
+        val target = if (state.tucked > 0 && morph < 0.5f && !previewMode) 1f else 0f
+        tuckShown += (target - tuckShown) * 0.25f
+        if (abs(tuckShown - target) < 0.01f) tuckShown = target
+        if (tuckShown <= 0.01f) return
+        val leftEdge = minOf(cx - w / 2f, if (bubble2DrawnR > 1f) bubble2Cx - bubble2DrawnR else cx)
+        fillPaint.shader = null
+        fillPaint.color = Color.WHITE
+        fillPaint.alpha = (tuckShown * 200).roundToInt()
+        val breathe = 1f + 0.12f * sin(ambientTime * 2f)
+        canvas.drawCircle(leftEdge - dp(9f), geometry.compactCenterY, dp(2.8f) * tuckShown * breathe, fillPaint)
+    }
+
+    private fun drawPrivacyDot(canvas: Canvas, cx: Float, w: Float, morph: Float) {
+        val cam = com.day.auraglass.core.liveactivities.Privacy.camera.value
+        val mic = com.day.auraglass.core.liveactivities.Privacy.mic.value
+        val target = if ((cam || mic) && morph < 0.5f && !previewMode) 1f else 0f
+        privacyShown += (target - privacyShown) * 0.25f
+        if (abs(privacyShown - target) < 0.01f) privacyShown = target
+        if (privacyShown <= 0.01f) return
+        val right = maxOf(cx + w / 2f, if (bubbleDrawnR > 1f) bubbleCx + bubbleDrawnR else 0f)
+        val x = right + dp(9f)
+        val y = geometry.compactCenterY
+        fillPaint.shader = null
+        fillPaint.color = if (cam) 0xFF30D158.toInt() else 0xFFFF9F0A.toInt()
+        fillPaint.alpha = (privacyShown * 255).roundToInt()
+        val pop = 1f + 0.35f * sin(privacyShown * Math.PI.toFloat())
+        canvas.drawCircle(x, y, dp(3.2f) * privacyShown * pop, fillPaint)
+    }
+
+    private fun drawCompact(c: Canvas, a: LiveActivity, cx: Float, cy: Float, w: Float, compactH: Float, alphaIn: Float, now: Long) {
+        // New activity in the pill: old content is gone, new content rises in and settles with a spring.
+        val sw = motion.swap.value
+        val alpha = alphaIn * sw.coerceIn(0f, 1f)
+        val save = c.save()
+        c.translate(0f, (1f - sw) * dp(9f))
+        c.scale(0.86f + 0.14f * sw, 0.86f + 0.14f * sw, cx, cy)
+        drawCompactInner(c, a, cx, cy, w, compactH, alpha, now)
+        c.restoreToCount(save)
+    }
+
+    private fun drawCompactInner(c: Canvas, a: LiveActivity, cx: Float, cy: Float, w: Float, compactH: Float, alpha: Float, now: Long) {
+        val camGap = geometry.cameraRadius + dp(5f)       // hug the lens, never under it
+        val wingW = w / 2f - camGap - dp(12f)
+        val leftX = cx - w / 2f + dp(12f)
+        val rightX = cx + w / 2f - dp(12f)
+        val urgent = a.id in state.urgentIds
+        val accent = accentOf(a, urgent)
+        // Content keeps its natural size whatever pill size / width the user picks.
+        val baseH = geometry.compactHeight
+        val icon = min(baseH * 0.62f, wingW)
+        val a255 = (alpha * 255).roundToInt()
+
+        if (a.kind == ActivityKind.LOCK) {
+            // Padlock in the left wing. Unlock: the shackle pops open, then the lock fades away.
+            val px = cx - w / 2f + dp(12f) + baseH * 0.36f
+            val size = baseH * 0.72f
+            if (a.title == "Unlocked") {
+                val u = (SystemClock.uptimeMillis() - unlockStart) / 1000f
+                val fade = ((u - 0.55f) / 0.4f).coerceIn(0f, 1f)
+                val sc = 1f + 0.12f * kotlin.math.sin((u / 0.35f).coerceIn(0f, 1f) * Math.PI.toFloat())
+                val sv = c.save()
+                c.scale(sc * (1f - 0.25f * fade), sc * (1f - 0.25f * fade), px, cy)
+                scenes.drawPadlock(c, px, cy + dp(1f), size, shackle.value, alpha * (1f - fade))
+                c.restoreToCount(sv)
+            } else {
+                scenes.drawPadlock(c, px, cy + dp(1f), size, shackle.value, alpha)
+            }
+            return
+        }
+        if (wingW < dp(8f)) return
+        if (a.kind == ActivityKind.SYSTEM_EVENT && a.variant.isNotEmpty()) {
+            val t = (SystemClock.uptimeMillis() - eventStart) / 1000f
+            scenes.drawEvent(c, a, cx, cy, w, compactH, drawnRadius, camGap, t, alpha, baseH)
+            return
+        }
+        if (a.kind == ActivityKind.ALARM) {
+            scenes.alarmBell(c, leftX + icon / 2f, cy, icon, SystemClock.uptimeMillis() / 1000f, alpha)
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
+        if (a.kind == ActivityKind.CAST) {
+            scenes.drawEvent(c, a, cx, cy, w, compactH, drawnRadius, camGap, SystemClock.uptimeMillis() / 1000f, alpha, baseH)
+            return
+        }
+        if (a.kind == ActivityKind.DOWNLOAD) {
+            drawDownloadCompact(c, a, cx, cy, w, compactH, alpha, leftX, rightX, wingW, icon)
+            return
+        }
+        if (a.kind == ActivityKind.PAYMENT) {
+            drawPaymentIcon(c, leftX + icon / 2f, cy, icon, startOf(a), alpha)
+            if (a.compactTrailing.isNotBlank()) {
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                drawRolling(c, "c:" + a.id, a.compactTrailing, rightX, cy + textCenter(compactPaint), compactPaint)
+            }
+            return
+        }
+        if (a.kind == ActivityKind.CHARGING) {
+            val t = SystemClock.uptimeMillis() / 1000f
+            scenes.drawCharging(c, a, cx, cy, w, compactH, drawnRadius, camGap, t, alpha, accent, baseH)
+            compactPaint.color = accent
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
+        if (a.kind == ActivityKind.WORKOUT && a.variant.isNotEmpty()) {
+            // The sport itself, animated, for as long as the workout runs.
+            scenes.workout(c, leftX + icon / 2f + dp(2f), cy, baseH * 0.62f, SystemClock.uptimeMillis() / 1000f, a.variant, alpha)
+        } else if (a.kind == ActivityKind.POWERSHARE) {
+            scenes.powerShare(c, leftX + icon / 2f + dp(2f), cy, baseH * 0.62f, SystemClock.uptimeMillis() / 1000f, alpha)
+        } else if (a.kind == ActivityKind.NAVIGATION) {
+            // Turn arrow + distance to the turn, side by side.
+            val ic = icon * 0.9f
+            drawIconOrArt(c, a, leftX + ic / 2f, cy, ic, Color.WHITE, alpha, round = false)
+            if (a.compactLeading.isNotBlank()) {
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                val tx = leftX + ic + dp(5f)
+                shrinkFit(a.compactLeading, compactPaint, wingW - ic - dp(5f)) { c.drawText(it, tx, cy + textCenter(compactPaint), compactPaint) }
+            }
+        } else if (a.countdownEndElapsed != null) {
+            // iOS timer: a ring that drains around the icon as time runs out.
+            val end = a.countdownEndElapsed
+            val left = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val total = max(a.countdownTotalMs ?: 0L, timerTotals.getOrPut(a.id) { left }).coerceAtLeast(1L)
+            if (left > (timerTotals[a.id] ?: 0L)) timerTotals[a.id] = left
+            val f = (left.toFloat() / total).coerceIn(0f, 1f)
+            val rr = icon * 0.48f
+            val ccx = leftX + icon / 2f
+            strokePaint.shader = null
+            strokePaint.strokeCap = Paint.Cap.ROUND
+            strokePaint.strokeWidth = dp(2.2f)
+            strokePaint.color = Color.WHITE
+            strokePaint.alpha = (alpha * 46).roundToInt()
+            c.drawCircle(ccx, cy, rr, strokePaint)
+            strokePaint.color = accent
+            strokePaint.alpha = a255
+            c.drawArc(ccx - rr, cy - rr, ccx + rr, cy + rr, -90f, -360f * f, false, strokePaint)
+            drawIconOrArt(c, a, ccx, cy, icon * 0.52f, accent, alpha, round = true)
+        } else if (a.compactLeading.isNotBlank()) {
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            shrinkFit(a.compactLeading, compactPaint, wingW) { c.drawText(it, leftX, cy + textCenter(compactPaint), compactPaint) }
+        } else {
+            drawIconOrArt(c, a, leftX + icon / 2f, cy, icon, accent, alpha, round = true)
+        }
+
+        val trailing = trailingFor(a, now)
+        when {
+            a.equalizer && trailing.isBlank() ->
+                // iOS: the compact waveform takes the album artwork's colour.
+                drawWave(c, rightX - dp(21f), cy, dp(21f), dp(15f), if (a.kind == ActivityKind.MEDIA && a.accent != 0) bright(a.accent) else accent, alpha, 1f)
+            trailing.isNotBlank() -> {
+                compactPaint.color = if (urgent || tintedTrailing(a.kind)) accent else Color.WHITE
+                compactPaint.alpha = a255
+                shrinkFit(trailing, compactPaint, wingW) { text ->
+                    drawRolling(c, "c:" + a.id, text, rightX, cy + textCenter(compactPaint), compactPaint)
+                }
+            }
+            a.progress != null -> drawRing(c, rightX - icon / 2f, cy, icon * 0.42f, a.progress, accent, alpha)
+        }
+    }
+
+    /** Download pill: app icon · live bar along the bottom · percentage → tick when finished. */
+    private fun drawDownloadCompact(
+        c: Canvas, a: LiveActivity, cx: Float, cy: Float, w: Float, compactH: Float, alpha: Float,
+        leftX: Float, rightX: Float, wingW: Float, icon: Float,
+    ) {
+        val t = SystemClock.uptimeMillis() / 1000f
+        val done = a.variant == "done"
+        if (done && a.id !in doneAt) doneAt[a.id] = SystemClock.uptimeMillis()
+        if (!done) doneAt.remove(a.id)
+        val doneT = doneAt[a.id]?.let { (SystemClock.uptimeMillis() - it) / 1000f } ?: 0f
+        val lift = dp(2f)
+        val ic = icon * 0.9f
+        drawIconOrArt(c, a, leftX + ic / 2f, cy - lift, ic, Color.WHITE, alpha, round = false)
+        val rc = rightX - ic / 2f
+        when {
+            done -> scenes.doneTick(c, rc, cy - lift, ic * 0.95f, doneT, alpha, 0xFF4CD964.toInt())
+            a.progress == null -> scenes.spinner(c, rc, cy - lift, ic * 0.78f, t, alpha)
+            else -> {
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = (alpha * 255).roundToInt()
+                drawRolling(c, "c:" + a.id, a.compactTrailing, rightX, cy - lift + textCenter(compactPaint), compactPaint)
+            }
+        }
+        // Bar eases toward the real value instead of jumping between notification updates.
+        val target = a.progress
+        val shown = if (target == null) null else {
+            val prev = shownProgress[a.id] ?: target
+            val next = prev + (target - prev) * 0.14f
+            shownProgress[a.id] = next
+            next
+        }
+        if (shownProgress.size > 12) shownProgress.keys.retainAll(state.stack.map { it.id }.toSet())
+        val barY = cy + compactH / 2f - dp(5.2f)
+        val inset = compactH * 0.42f
+        scenes.bar(c, cx - w / 2f + inset, cx + w / 2f - inset, barY, shown, t, alpha, if (done) (doneT / 0.4f).coerceIn(0f, 1f) else 0f)
+    }
+
+    private fun drawBubble(c: Canvas, s: LiveActivity, compactH: Float, now: Long, bx: Float, br: Float) {
+        val full = compactH / 2f
+        val grown = (br / full).coerceIn(0f, 1.3f)
+        val alpha = ((grown - 0.5f) / 0.5f).coerceIn(0f, 1f)
+        if (alpha <= 0f) return
+        val accent = accentOf(s, s.id in state.urgentIds)
+        val fraction = ringFraction(s, now)
+        // Icon pops in with the bubble's own overshoot.
+        val pop = grown.coerceIn(0.6f, 1.15f)
+        if (fraction != null) {
+            drawRing(c, bx, bubbleCy, br - dp(3.5f), fraction, accent, alpha)
+            drawIconOrArt(c, s, bx, bubbleCy, br * 0.95f * pop, accent, alpha, round = true)
+        } else {
+            drawIconOrArt(c, s, bx, bubbleCy, br * 1.25f * pop, accent, alpha, round = true)
+        }
+    }
+
+    private fun drawExpanded(c: Canvas, a: LiveActivity, cx: Float, top: Float, w: Float, compactH: Float, alpha: Float, now: Long) {
+        if (alpha <= 0f) return
+        val left = cx - w / 2f + padX
+        val right = cx + w / 2f - padX
+        val urgent = a.id in state.urgentIds
+        val accent = accentOf(a, urgent)
+        val interactive = alpha > 0.6f
+        val a255 = (alpha * 255).roundToInt()
+        var y = contentTop(top)
+
+        if (a.kind == ActivityKind.CHARGING) {
+            drawChargingCard(c, a, left, right, y, accent, alpha)
+            return
+        }
+        if (a.kind == ActivityKind.MEDIA) {
+            drawMediaCard(c, a, cx, left, right, y, alpha, now)
+            return
+        }
+        if (a.kind == ActivityKind.DOWNLOAD) {
+            drawDownloadCard(c, a, cx, left, right, y, alpha)
+            return
+        }
+
+        // ── Header: artwork · title/subtitle · live value
+        val art = artSize
+        if (a.art == null || a.artStyle == ArtStyle.ICON) {
+            fillPaint.shader = null
+            fillPaint.color = if (config.colorful) accent else Color.WHITE
+            fillPaint.alpha = (alpha * (if (config.colorful) 46 else 26)).roundToInt()
+            c.drawRoundRect(left, y, left + art, y + art, dp(15f), dp(15f), fillPaint)
+            val tNow = SystemClock.uptimeMillis() / 1000f
+            when {
+                a.kind == ActivityKind.WORKOUT && a.variant.isNotEmpty() ->
+                    scenes.workout(c, left + art / 2f, y + art / 2f, art * 0.66f, tNow, a.variant, alpha)
+                a.kind == ActivityKind.POWERSHARE ->
+                    scenes.powerShare(c, left + art / 2f, y + art / 2f, art * 0.6f, tNow, alpha)
+                else -> drawIconOrArt(c, a, left + art / 2f, y + art / 2f, art * 0.52f, accent, alpha, round = false)
+            }
+        } else {
+            drawIconOrArt(c, a, left + art / 2f, y + art / 2f, art, accent, alpha, round = false)
+        }
+        val trailing = trailingFor(a, now)
+        var trailingW = 0f
+        if (trailing.isNotBlank()) {
+            bigPaint.color = if (urgent || tintedTrailing(a.kind)) accent else Color.WHITE
+            bigPaint.alpha = a255
+            trailingW = bigPaint.measureText(trailing)
+            drawRolling(c, "e:" + a.id, trailing, right, y + art / 2f + textCenter(bigPaint), bigPaint)
+        } else if (a.equalizer) {
+            drawEqualizer(c, right - dp(24f), y + art / 2f, dp(24f), dp(20f), accent, alpha)
+            trailingW = dp(24f)
+        }
+        val tx = left + art + dp(14f)
+        val maxT = right - tx - trailingW - dp(12f)
+        titlePaint.color = Color.WHITE
+        titlePaint.alpha = a255
+        shrinkFit(a.title, titlePaint, maxT) { c.drawText(it, tx, y + art / 2f - dp(3f), titlePaint) }
+        if (a.subtitle.isNotBlank()) {
+            subPaint.alpha = (alpha * 0x8C).roundToInt()
+            shrinkFit(a.subtitle, subPaint, maxT) { c.drawText(it, tx, y + art / 2f + dp(17f), subPaint) }
+        }
+        y += art
+
+        // ── Metrics: pace · BPM · distance / gate · boarding / down · up
+        if (a.metrics.isNotEmpty()) run {
+            val alpha = stagger(alpha, 1)
+            val a255 = (alpha * 255).roundToInt()
+            val sv = c.save()
+            c.translate(0f, (1f - alpha) * dp(12f))
+            y += dp(16f)
+            val cols = a.metrics.take(4)
+            val colW = (right - left) / cols.size
+            cols.forEachIndexed { i, (value, label) ->
+                val mx = left + i * colW
+                metricPaint.color = if (i == 0) accent else Color.WHITE
+                metricPaint.alpha = a255
+                c.drawText(fit(value, metricPaint, colW - dp(8f)), mx, y + dp(20f), metricPaint)
+                smallPaint.alpha = (alpha * 0x80).roundToInt()
+                c.drawText(fit(label.uppercase(Locale.US), smallPaint, colW - dp(8f)), mx, y + dp(38f), smallPaint)
+            }
+            y += dp(44f)
+            c.restoreToCount(sv)
+        }
+
+        // ── Progress / scrub bar
+        run {
+        val alpha = stagger(alpha, 2)
+        val sv = c.save()
+        c.translate(0f, (1f - alpha) * dp(12f))
+        val seek = a.seek
+        val fraction: Float? = when {
+            seek != null && seek.durationMs > 0L ->
+                if (scrubFraction >= 0f && downSeek?.seek === seek) scrubFraction
+                else seek.positionAt(now).toFloat() / seek.durationMs
+            else -> ringFraction(a, now)
+        }
+        if (hasBar(a) && fraction != null) {
+            y += dp(16f)
+            drawBar(c, left, y, right, dp(4f), fraction.coerceIn(0f, 1f), a.segments, accent, alpha)
+            if (seek != null && seek.durationMs > 0L) {
+                val pos = (fraction.coerceIn(0f, 1f) * seek.durationMs).toLong()
+                smallPaint.alpha = (alpha * 0x80).roundToInt()
+                c.drawText(formatTime(pos, false), left, y + dp(19f), smallPaint)
+                val rem = "-" + formatTime(seek.durationMs - pos, false)
+                c.drawText(rem, right - smallPaint.measureText(rem), y + dp(19f), smallPaint)
+                if (interactive) hits += SeekHit(RectF(left, y - dp(14f), right, y + dp(16f)), seek)
+                y += dp(22f)
+            } else {
+                y += dp(6f)
+            }
+        }
+        c.restoreToCount(sv)
+        }
+
+        // ── Controls: plain glyphs like iOS; only answer/decline/off are solid circles
+        if (a.actions.isNotEmpty()) run {
+            val alpha = stagger(alpha, 3)
+            val a255 = (alpha * 255).roundToInt()
+            val sv = c.save()
+            c.translate(0f, (1f - alpha) * dp(14f))
+            y += dp(14f)
+            val n = a.actions.size
+            val rowH = dp(56f)
+            val spacing = min((right - left) / n, dp(88f))
+            val cy = y + rowH / 2f
+            var bx = cx - spacing * (n - 1) / 2f
+            for (action in a.actions) {
+                val solid = Color.alpha(action.background) >= 0xC0
+                iconPaint.color = action.tint
+                iconPaint.alpha = a255
+                val ps = if (action.key == pressedKey) motion.press.value else 1f
+                val bs = c.save()
+                c.scale(ps, ps, bx, cy)
+                if (solid) {
+                    fillPaint.shader = null
+                    fillPaint.color = action.background
+                    fillPaint.alpha = (Color.alpha(action.background) * alpha).roundToInt()
+                    c.drawCircle(bx, cy, dp(26f), fillPaint)
+                    GlyphPainter.draw(c, action.glyph, bx, cy, dp(26f), iconPaint)
+                } else {
+                    val big = action.key == "play" || action.key == "pause"
+                    GlyphPainter.draw(c, action.glyph, bx, cy, dp(if (big) 40f else 30f), iconPaint)
+                }
+                c.restoreToCount(bs)
+                if (interactive) hits += ActionHit(RectF(bx - spacing / 2f, cy - rowH / 2f, bx + spacing / 2f, cy + rowH / 2f), action)
+                bx += spacing
+            }
+            c.restoreToCount(sv)
+        }
+    }
+
+    /**
+     * iOS-style Now Playing: artwork that breathes (and shrinks when paused), a live waveform in
+     * the album's colour, a scrubber that thickens under your finger, a play/pause icon that
+     * morphs, skip arrows that nudge, and the song details sliding in when the track changes.
+     */
+    private fun drawMediaCard(c: Canvas, a: LiveActivity, cx: Float, left: Float, right: Float, y0: Float, alpha: Float, now: Long) {
+        var y = y0
+        val a255 = (alpha * 255).roundToInt()
+        val playing = a.equalizer
+        val tNow = SystemClock.uptimeMillis()
+        // Track change → pop + slide.
+        val key = a.id + "|" + a.title + "|" + a.subtitle
+        if (mediaTrackKey != null && mediaTrackKey != key) {
+            trackChangeAt = tNow
+            mediaAnimUntil = tNow + 900L
+        }
+        mediaTrackKey = key
+        val change = ((tNow - trackChangeAt) / 650f).coerceIn(0f, 1f)
+        val changeE = 1f - (1f - change) * (1f - change) * (1f - change)
+        // Smoothly follow play state.
+        val k = 0.16f
+        mediaArtScale += ((if (playing) 1f else 0.84f) - mediaArtScale) * k
+        mediaPlayMorph += ((if (playing) 1f else 0f) - mediaPlayMorph) * 0.22f
+        mediaWave += ((if (playing) 1f else 0.12f) - mediaWave) * 0.1f
+        if (abs(mediaArtScale - (if (playing) 1f else 0.84f)) > 0.004f || abs(mediaPlayMorph - (if (playing) 1f else 0f)) > 0.01f) {
+            mediaAnimUntil = max(mediaAnimUntil, tNow + 50L)
+        }
+        val tint = if (a.accent != 0) bright(a.accent) else Color.WHITE
+        val art = artSize
+        val acx = left + art / 2f
+        val acy = y + art / 2f
+        // Ambient glow from the artwork while playing.
+        if (mediaWave > 0.2f && a.accent != 0) {
+            fillPaint.shader = android.graphics.RadialGradient(acx, acy, art * 0.95f,
+                (tint and 0x00FFFFFF) or (((0x55 * mediaWave * alpha).roundToInt().coerceIn(0, 255)) shl 24),
+                tint and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            c.drawCircle(acx, acy, art * 0.95f, fillPaint)
+            fillPaint.shader = null
+        }
+        val pop = 1f - 0.12f * kotlin.math.sin(changeE * Math.PI.toFloat())
+        val breathe = if (playing) 1f + 0.012f * sin(ambientTime * 2.1f) else 1f
+        val sc = mediaArtScale * pop * breathe
+        val sv0 = c.save()
+        c.scale(sc, sc, acx, acy)
+        if (a.art == null) {
+            fillPaint.shader = null
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = (alpha * 26).roundToInt()
+            c.drawRoundRect(left, y, left + art, y + art, dp(14f), dp(14f), fillPaint)
+            drawIconOrArt(c, a, acx, acy, art * 0.5f, Color.WHITE, alpha, round = false)
+        } else {
+            drawIconOrArt(c, a, acx, acy, art, Color.WHITE, alpha, round = false)
+        }
+        c.restoreToCount(sv0)
+
+        // Waveform on the right, in the artwork's colour.
+        val waveW = dp(30f)
+        drawWave(c, right - waveW, acy, waveW, dp(24f), tint, alpha, mediaWave)
+        // Title / artist slide in from the right on a new track.
+        val tx = left + art + dp(14f)
+        val maxT = right - waveW - dp(12f) - tx
+        val slide = (1f - changeE) * dp(26f)
+        val ta = alpha * (0.15f + 0.85f * changeE)
+        titlePaint.color = Color.WHITE
+        titlePaint.alpha = (ta * 255).roundToInt()
+        c.drawText(fit(a.title, titlePaint, maxT), tx + slide, acy - dp(3f), titlePaint)
+        subPaint.alpha = (ta * 0x8C).roundToInt()
+        c.drawText(fit(a.subtitle, subPaint, maxT), tx + slide * 1.4f, acy + dp(17f), subPaint)
+        y += art
+
+        // Scrubber.
+        run {
+            val al = stagger(alpha, 2)
+            val sv = c.save()
+            c.translate(0f, (1f - al) * dp(12f))
+            val seek = a.seek
+            if (seek != null && seek.durationMs > 0L) {
+                y += dp(16f)
+                val scrubbing = scrubFraction >= 0f && downSeek?.seek === seek
+                val f = (if (scrubbing) scrubFraction else seek.positionAt(now).toFloat() / seek.durationMs).coerceIn(0f, 1f)
+                val h = if (scrubbing) dp(9f) else dp(5f)
+                val ext = if (scrubbing) dp(6f) else 0f
+                fillPaint.shader = null
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = (al * 255 * 0.22f).roundToInt()
+                c.drawRoundRect(left - ext, y - h / 2f, right + ext, y + h / 2f, h / 2f, h / 2f, fillPaint)
+                fillPaint.alpha = (al * 255).roundToInt()
+                val fx = left - ext + (right - left + 2f * ext) * f
+                if (fx - (left - ext) > h) c.drawRoundRect(left - ext, y - h / 2f, fx, y + h / 2f, h / 2f, h / 2f, fillPaint)
+                val pos = (f * seek.durationMs).toLong()
+                smallPaint.color = Color.WHITE
+                smallPaint.alpha = (al * (if (scrubbing) 0xE0 else 0x80)).roundToInt()
+                c.drawText(formatTime(pos, false), left, y + dp(19f), smallPaint)
+                val rem = "-" + formatTime(seek.durationMs - pos, false)
+                c.drawText(rem, right - smallPaint.measureText(rem), y + dp(19f), smallPaint)
+                if (alpha > 0.6f) hits += SeekHit(RectF(left, y - dp(14f), right, y + dp(16f)), seek)
+                y += dp(22f)
+            }
+            c.restoreToCount(sv)
+        }
+
+        // Transport: prev · play/pause (morphing) · next · output.
+        if (a.actions.isNotEmpty()) {
+            val al = stagger(alpha, 3)
+            val sv = c.save()
+            c.translate(0f, (1f - al) * dp(14f))
+            y += dp(14f)
+            val n = a.actions.size
+            val rowH = dp(56f)
+            val spacing = min((right - left) / n, dp(88f))
+            val cy = y + rowH / 2f
+            var bx = cx - spacing * (n - 1) / 2f
+            for (action in a.actions) {
+                iconPaint.color = Color.WHITE
+                val ps = if (action.key == pressedKey) motion.press.value else 1f
+                val bs = c.save()
+                c.scale(ps, ps, bx, cy)
+                val since = skipAt[action.key]?.let { (tNow - it) / 1000f } ?: 9f
+                when (action.key) {
+                    "play", "pause" -> {
+                        val m = mediaPlayMorph
+                        val size = dp(40f)
+                        iconPaint.alpha = (al * 255 * (1f - m)).roundToInt()
+                        val s1 = c.save(); c.rotate(-90f * m, bx, cy); c.scale(1f - 0.5f * m, 1f - 0.5f * m, bx, cy)
+                        GlyphPainter.draw(c, Glyph.PLAY, bx, cy, size, iconPaint); c.restoreToCount(s1)
+                        iconPaint.alpha = (al * 255 * m).roundToInt()
+                        val s2 = c.save(); c.rotate(90f * (1f - m), bx, cy); c.scale(0.5f + 0.5f * m, 0.5f + 0.5f * m, bx, cy)
+                        GlyphPainter.draw(c, Glyph.PAUSE, bx, cy, size, iconPaint); c.restoreToCount(s2)
+                    }
+                    "next", "prev" -> {
+                        // Skip: the arrows push forward and a ghost trails them.
+                        val dir = if (action.key == "next") 1f else -1f
+                        val u = (since / 0.45f).coerceIn(0f, 1f)
+                        val push = kotlin.math.sin(u * Math.PI.toFloat()) * dp(9f) * dir
+                        if (u < 1f) {
+                            iconPaint.alpha = (al * 255 * 0.35f * (1f - u)).roundToInt()
+                            GlyphPainter.draw(c, action.glyph, bx + push * 2.2f, cy, dp(30f), iconPaint)
+                        }
+                        iconPaint.alpha = (al * 255).roundToInt()
+                        GlyphPainter.draw(c, action.glyph, bx + push, cy, dp(30f), iconPaint)
+                    }
+                    else -> {
+                        iconPaint.alpha = (al * 255 * 0.85f).roundToInt()
+                        GlyphPainter.draw(c, action.glyph, bx, cy, dp(24f), iconPaint)
+                    }
+                }
+                c.restoreToCount(bs)
+                if (alpha > 0.6f) hits += ActionHit(RectF(bx - spacing / 2f, cy - rowH / 2f, bx + spacing / 2f, cy + rowH / 2f), action)
+                bx += spacing
+            }
+            c.restoreToCount(sv)
+        }
+    }
+
+    private var drawnBeatFrame = -1L
+    private var frameCounter = 0L
+
+    /** Bass in the middle, treble on the outside, like a speaker. */
+    private val BAR_TO_BAND = intArrayOf(3, 1, 0, 2, 4)
+
+    /** Album colours can be very dark: lift them so they glow on the black island. */
+    private fun bright(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        hsv[1] = hsv[1].coerceAtMost(0.75f)
+        hsv[2] = hsv[2].coerceAtLeast(0.88f)
+        return Color.HSVToColor(hsv)
+    }
+
+    /** Live waveform: rounded bars that follow a few blended sines; flattens smoothly on pause. */
+    private fun drawWave(c: Canvas, x: Float, cy: Float, w: Float, maxH: Float, color: Int, alpha: Float, level: Float) {
+        val bars = 5
+        val barW = w / (bars + (bars - 1) * 0.75f)
+        val gap = barW * 0.75f
+        fillPaint.shader = null
+        fillPaint.color = color
+        fillPaint.alpha = (alpha * 255).roundToInt()
+        val t = ambientTime
+        val beat = !previewMode && BeatMeter.fresh       // real audio, else the animated fallback
+        if (beat && drawnBeatFrame != frameCounter) {
+            drawnBeatFrame = frameCounter
+            BeatMeter.frame()
+        }
+        for (i in 0 until bars) {
+            val env = if (beat) 1f else 0.55f + 0.45f * sin((i / (bars - 1f)) * Math.PI.toFloat())
+            val v = if (beat) BeatMeter.levels[BAR_TO_BAND[i]]
+            else 0.5f + 0.5f * (0.55f * sin(t * (5.1f + i * 1.3f) + i * 1.9f) + 0.45f * sin(t * (2.3f + i * 0.7f) + i))
+            val amp = (0.18f + 0.82f * v * env * level).coerceIn(0.15f, 1f)
+            val bh = max(barW, maxH * amp)
+            val bx = x + i * (barW + gap)
+            c.drawRoundRect(bx, cy - bh / 2f, bx + barW, cy + bh / 2f, barW / 2f, barW / 2f, fillPaint)
+        }
+    }
+
+    /** Draw [block] through a GPU blur of [radius] px (skipped when sharp or on software canvases). */
+    private inline fun withBlur(canvas: Canvas, node: RenderNode, radius: Float, block: (Canvas) -> Unit) {
+        if (radius < 0.6f || !canvas.isHardwareAccelerated) {
+            block(canvas)
+            return
+        }
+        node.setPosition(0, 0, width, height)
+        val rc = node.beginRecording()
+        try {
+            block(rc)
+        } finally {
+            node.endRecording()
+        }
+        node.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL))
+        canvas.drawRenderNode(node)
+    }
+
+    private fun checkTimerFinished(now: Long) {
+        for (a in state.stack) {
+            val end = a.countdownEndElapsed ?: continue
+            val remaining = end - now
+            val before = lastRemaining.put(a.id, remaining)
+            if (before != null && before > 0L && remaining <= 0L) {
+                shakeStart = SystemClock.uptimeMillis()
+                if (!previewMode) {
+                    haptics.thud()
+                    postDelayed({ haptics.thud() }, 160L)
+                }
+                scheduleFrame()
+            }
+        }
+    }
+
+    /** Staggered entrance: row [i] starts a little after the row above it. */
+    private fun stagger(alpha: Float, i: Int): Float = ((alpha - 0.13f * i) / (1f - 0.13f * i)).coerceIn(0f, 1f)
+
+
+    /** Download card: icon · name · big %, a thick smooth bar, then size and time left in full. */
+    private fun drawDownloadCard(c: Canvas, a: LiveActivity, cx: Float, left: Float, right: Float, y0: Float, alpha: Float) {
+        var y = y0
+        val a255 = (alpha * 255).roundToInt()
+        val art = artSize
+        drawIconOrArt(c, a, left + art / 2f, y + art / 2f, art, Color.WHITE, alpha, round = false)
+        val done = a.variant == "done"
+        val pct = if (done) "" else a.compactTrailing
+        var pctW = 0f
+        if (pct.isNotBlank()) {
+            bigPaint.color = Color.WHITE
+            bigPaint.alpha = a255
+            pctW = bigPaint.measureText("100%")
+            drawRolling(c, "e:" + a.id, pct, right, y + art / 2f + textCenter(bigPaint), bigPaint)
+        } else if (done) {
+            val t = doneAt[a.id]?.let { (SystemClock.uptimeMillis() - it) / 1000f } ?: 1f
+            scenes.doneTick(c, right - dp(16f), y + art / 2f, dp(30f), t, alpha, 0xFF4CD964.toInt())
+            pctW = dp(32f)
+        }
+        val tx = left + art + dp(14f)
+        val maxT = right - tx - pctW - dp(12f)
+        titlePaint.color = Color.WHITE
+        titlePaint.alpha = a255
+        shrinkFit(a.title, titlePaint, maxT) { c.drawText(it, tx, y + art / 2f - dp(3f), titlePaint) }
+        subPaint.alpha = (alpha * 0x8C).roundToInt()
+        val verb = a.subtitle.substringBefore(" · ")
+        c.drawText(fit(verb, subPaint, maxT), tx, y + art / 2f + dp(17f), subPaint)
+        y += art
+        // Thick bar.
+        y += dp(18f)
+        val target = a.progress
+        val shown = target?.let { tg ->
+            val prev = shownProgress["e" + a.id] ?: tg
+            (prev + (tg - prev) * 0.14f).also { shownProgress["e" + a.id] = it }
+        }
+        val h = dp(6f)
+        fillPaint.shader = null
+        fillPaint.color = Color.WHITE
+        fillPaint.alpha = (alpha * 255 * 0.16f).roundToInt()
+        c.drawRoundRect(left, y - h / 2f, right, y + h / 2f, h / 2f, h / 2f, fillPaint)
+        val t = SystemClock.uptimeMillis() / 1000f
+        if (shown == null) {
+            val ph = (t % 1.5f) / 1.5f
+            val segW = (right - left) * 0.25f
+            val x0 = left - segW + (right - left + segW) * ph
+            val sv = c.save()
+            c.clipRect(left, y - h, right, y + h)
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = a255
+            c.drawRoundRect(x0, y - h / 2f, x0 + segW, y + h / 2f, h / 2f, h / 2f, fillPaint)
+            c.restoreToCount(sv)
+        } else {
+            val fr = left + (right - left) * shown.coerceIn(0f, 1f)
+            fillPaint.color = if (done) 0xFF4CD964.toInt() else Color.WHITE
+            fillPaint.alpha = a255
+            if (fr - left > h) c.drawRoundRect(left, y - h / 2f, fr, y + h / 2f, h / 2f, h / 2f, fillPaint)
+            if (!done && fr - left > dp(20f)) {
+                // Sheen gliding through the filled part.
+                val ph = (t % 1.8f) / 1.8f
+                val bx = left + (fr - left) * ph
+                fillPaint.shader = LinearGradient(bx - dp(18f), 0f, bx + dp(18f), 0f,
+                    intArrayOf(0x00FFFFFF, 0x99FFFFFF.toInt(), 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+                val sv = c.save()
+                c.clipRect(left, y - h / 2f, fr, y + h / 2f)
+                c.drawRect(bx - dp(18f), y - h / 2f, bx + dp(18f), y + h / 2f, fillPaint)
+                c.restoreToCount(sv)
+                fillPaint.shader = null
+            }
+        }
+        // Size and time left, never cut: each gets its own side.
+        val detail = a.subtitle.substringAfter(" · ", "")
+        val size = SIZE_RE.findAll(detail).map { it.value }.toList()
+        val sizeText = when {
+            size.size >= 2 -> size[0] + " of " + size[1]
+            size.size == 1 -> size[0]
+            else -> ""
+        }
+        val eta = ETA_RE.find(detail)?.value.orEmpty()
+        smallPaint.color = Color.WHITE
+        smallPaint.alpha = (alpha * 0x99).roundToInt()
+        val ly = y + dp(21f)
+        if (sizeText.isNotBlank() || eta.isNotBlank()) {
+            if (sizeText.isNotBlank()) c.drawText(sizeText, left, ly, smallPaint)
+            if (eta.isNotBlank()) c.drawText(eta, right - smallPaint.measureText(eta), ly, smallPaint)
+        } else if (detail.isNotBlank()) {
+            c.drawText(fit(detail, smallPaint, right - left), left, ly, smallPaint)
+        }
+        y += dp(22f)
+        // Buttons from the app (Pause / Cancel) as soft capsules.
+        if (a.actions.isNotEmpty()) {
+            y += dp(14f)
+            val n = a.actions.size
+            val gap = dp(10f)
+            val bw = ((right - left) - gap * (n - 1)) / n
+            val bh = dp(44f)
+            var bx = left
+            for (action in a.actions) {
+                val ps = if (action.key == pressedKey) motion.press.value else 1f
+                val sv = c.save()
+                c.scale(ps, ps, bx + bw / 2f, y + bh / 2f)
+                fillPaint.shader = null
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = (alpha * 34).roundToInt()
+                c.drawRoundRect(bx, y, bx + bw, y + bh, bh / 2f, bh / 2f, fillPaint)
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                val label = fit(action.label, compactPaint, bw - dp(16f))
+                c.drawText(label, bx + bw / 2f - compactPaint.measureText(label) / 2f, y + bh / 2f + textCenter(compactPaint), compactPaint)
+                c.restoreToCount(sv)
+                if (alpha > 0.6f) hits += ActionHit(RectF(bx, y, bx + bw, y + bh), action)
+                bx += bw + gap
+            }
+        }
+    }
+
+    private val SIZE_RE = Regex("""\d+(?:[.,]\d+)?\s?(?:KB|MB|GB|kB|B)\b""")
+    private val ETA_RE = Regex("""\d+\s?(?:sec|s|min|m|h|hr|hours?|minutes?|seconds?)\b[^,·]*?(?:left|remaining|oor)""", RegexOption.IGNORE_CASE)
+
+    
+    
+
+
+
+    private val startByKey = HashMap<String, Long>()
+
+    /** Seconds since this activity (by id + announceKey) first appeared. */
+    private fun startOf(a: LiveActivity): Float {
+        val k = a.id + "|" + a.announceKey
+        val at = startByKey.getOrPut(k) { SystemClock.uptimeMillis() }
+        if (startByKey.size > 20) startByKey.clear()
+        return (SystemClock.uptimeMillis() - at) / 1000f
+    }
+
+    /** Payment: card slides in with contactless waves, then a green tick takes over. */
+    private fun drawPaymentIcon(c: Canvas, x: Float, y: Float, size: Float, t: Float, alpha: Float) {
+        val slide = (t / 0.5f).coerceIn(0f, 1f)
+        val e = 1f - (1f - slide) * (1f - slide) * (1f - slide)
+        val cardOut = ((t - 1.1f) / 0.3f).coerceIn(0f, 1f)
+        iconPaint.color = Color.WHITE
+        iconPaint.alpha = (alpha * 255 * (1f - cardOut)).roundToInt()
+        GlyphPainter.draw(c, Glyph.CARD, x - (1f - e) * size * 1.4f, y, size, iconPaint)
+        // Contactless waves while "tapping".
+        if (t in 0.4f..1.2f) {
+            strokePaint.shader = null
+            strokePaint.color = Color.WHITE
+            strokePaint.strokeWidth = dp(1.4f)
+            for (i in 0 until 3) {
+                val ph = (((t - 0.4f) * 1.6f - i * 0.25f) % 1f + 1f) % 1f
+                strokePaint.alpha = (alpha * 255 * (1f - ph) * (1f - cardOut)).roundToInt()
+                val rr = size * (0.3f + 0.4f * ph)
+                c.drawArc(x + size * 0.1f - rr, y - rr, x + size * 0.1f + rr, y + rr, -35f, 70f, false, strokePaint)
+            }
+        }
+        if (cardOut > 0f) scenes.doneTick(c, x, y, size * 0.95f, t - 1.1f, alpha, 0xFF4CD964.toInt())
+    }
+
+    
+    /** Super Fast Charging card: liquid-fill battery with a living meniscus. */
+    private fun drawChargingCard(c: Canvas, a: LiveActivity, left: Float, right: Float, y: Float, accent: Int, alpha: Float) {
+        if (a.variant == "wireless") {
+            drawWirelessCharging(c, a, left, right, y, accent, alpha)
+            return
+        }
+        val a255 = (alpha * 255).roundToInt()
+        val bodyL = left
+        val bodyT = y + dp(10f)
+        val bodyR = left + dp(96f)
+        val bodyB = bodyT + dp(46f)
+        val midY = (bodyT + bodyB) / 2f
+
+        val level = (a.batteryLevel ?: 0f).coerceIn(0f, 1f)
+        scenes.battery(c, bodyL, bodyT, bodyR - bodyL, bodyB - bodyT, level, alpha, ambientTime, charging = true,
+            scheme = if (level <= 0.2f) IslandScenes.SCHEME_RED else IslandScenes.SCHEME_GREEN)
+        iconPaint.color = Color.WHITE
+        iconPaint.alpha = a255
+        GlyphPainter.draw(c, Glyph.BOLT, (bodyL + bodyR) / 2f, midY, dp(22f), iconPaint)
+
+        val pct = "${(level * 100).roundToInt()}%"
+        hugePaint.color = Color.WHITE
+        hugePaint.alpha = a255
+        val pctX = bodyR + dp(20f)
+        c.drawText(pct, pctX, midY + textCenter(hugePaint), hugePaint)
+
+        val colL = pctX + hugePaint.measureText(pct) + dp(12f)
+        val maxW = right - colL
+        titlePaint.color = Color.WHITE
+        titlePaint.alpha = a255
+        val t = fit(a.title, titlePaint, maxW)
+        c.drawText(t, right - titlePaint.measureText(t), bodyT + dp(18f), titlePaint)
+        titlePaint.color = Color.WHITE
+        if (a.subtitle.isNotBlank()) {
+            subPaint.alpha = (alpha * 0x99).roundToInt()
+            val s = fit(a.subtitle, subPaint, maxW)
+            c.drawText(s, right - subPaint.measureText(s), bodyT + dp(40f), subPaint)
+        }
+    }
+
+    /** Wireless: a ring gauge with Qi-style ripples pulsing outward from the coil. */
+    private fun drawWirelessCharging(c: Canvas, a: LiveActivity, left: Float, right: Float, y: Float, accent: Int, alpha: Float) {
+        val a255 = (alpha * 255).roundToInt()
+        val level = (a.batteryLevel ?: 0f).coerceIn(0f, 1f)
+        val r = dp(24f)
+        val gx = left + r + dp(8f)
+        val gy = y + dp(33f)
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        for (i in 0 until 3) {
+            val ph = (ambientTime * 0.4f + i / 3f) % 1f
+            strokePaint.color = Color.WHITE
+            strokePaint.alpha = ((1f - ph) * 0.3f * alpha * 255).roundToInt()
+            strokePaint.strokeWidth = dp(1.1f)
+            c.drawCircle(gx, gy, r + dp(4f) + ph * dp(18f), strokePaint)
+        }
+        strokePaint.strokeWidth = dp(4f)
+        strokePaint.color = Color.WHITE
+        strokePaint.alpha = (alpha * 30).roundToInt()
+        c.drawCircle(gx, gy, r, strokePaint)
+        strokePaint.color = if (level <= 0.2f) 0xFFFF6961.toInt() else 0xFF4CD964.toInt()
+        strokePaint.alpha = a255
+        c.drawArc(gx - r, gy - r, gx + r, gy + r, -90f, 360f * level, false, strokePaint)
+        iconPaint.color = Color.WHITE
+        iconPaint.alpha = a255
+        val pulse = 1f + 0.08f * sin(ambientTime * 4f)
+        GlyphPainter.draw(c, Glyph.BOLT, gx, gy, dp(20f) * pulse, iconPaint)
+
+        val pct = "${(level * 100).roundToInt()}%"
+        hugePaint.color = Color.WHITE
+        hugePaint.alpha = a255
+        val pctX = gx + r + dp(22f)
+        c.drawText(pct, pctX, gy + textCenter(hugePaint), hugePaint)
+        val colL = pctX + hugePaint.measureText(pct) + dp(12f)
+        val maxW = right - colL
+        titlePaint.color = Color.WHITE
+        titlePaint.alpha = a255
+        val t = fit(a.title, titlePaint, maxW)
+        c.drawText(t, right - titlePaint.measureText(t), gy - dp(4f), titlePaint)
+        if (a.subtitle.isNotBlank()) {
+            subPaint.alpha = (alpha * 0x8C).roundToInt()
+            val st = fit(a.subtitle, subPaint, maxW)
+            c.drawText(st, right - subPaint.measureText(st), gy + dp(17f), subPaint)
+        }
+    }
+
+    /** Stacked Liquid Glass Deck: every live activity, tap a row to make it the main pill. */
+    private fun drawDeck(c: Canvas, cx: Float, top: Float, w: Float, compactH: Float, alpha: Float, now: Long) {
+        if (alpha <= 0f) return
+        val left = cx - w / 2f + dp(12f)
+        val right = cx + w / 2f - dp(12f)
+        val a255 = (alpha * 255).roundToInt()
+        var y = contentTop(top)
+        for (a in state.stack) {
+            val rowB = y + dp(52f)
+            fillPaint.shader = null
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = (alpha * 16).roundToInt()
+            c.drawRoundRect(left, y, right, rowB, dp(18f), dp(18f), fillPaint)
+            val accent = accentOf(a, a.id in state.urgentIds)
+            drawIconOrArt(c, a, left + dp(28f), y + dp(26f), if (a.art != null) dp(36f) else dp(22f), accent, alpha, round = true)
+
+            val trailing = trailingFor(a, now)
+            var tw = 0f
+            if (trailing.isNotBlank()) {
+                compactPaint.color = if (tintedTrailing(a.kind) || a.id in state.urgentIds) accent else Color.WHITE
+                compactPaint.alpha = a255
+                tw = compactPaint.measureText(trailing)
+                c.drawText(trailing, right - dp(14f) - tw, y + dp(26f) + textCenter(compactPaint), compactPaint)
+            }
+            val tx = left + dp(56f)
+            val maxT = right - dp(14f) - tw - dp(8f) - tx
+            titlePaint.alpha = a255
+            c.drawText(fit(a.title, titlePaint, maxT), tx, y + dp(23f), titlePaint)
+            if (a.subtitle.isNotBlank()) {
+                subPaint.alpha = (alpha * 0x99).roundToInt()
+                c.drawText(fit(a.subtitle, subPaint, maxT), tx, y + dp(41f), subPaint)
+            }
+            if (alpha > 0.6f) hits += RowHit(RectF(left, y, right, rowB), a.id)
+            y += dp(58f)
+        }
+    }
+
+    private fun drawIconOrArt(c: Canvas, a: LiveActivity, cx: Float, cy: Float, size: Float, tint: Int, alpha: Float, round: Boolean) {
+        val art: Bitmap? = a.art?.takeIf { !it.isRecycled }
+        val a255 = (alpha * 255).roundToInt()
+        if (art != null) {
+            dst.set(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
+            bitmapPaint.alpha = a255
+            if (a.artStyle == ArtStyle.ICON) {
+                bitmapPaint.colorFilter = whiteTint
+                c.drawBitmap(art, null, dst, bitmapPaint)
+                bitmapPaint.colorFilter = null
+            } else {
+                val rad = if (round) size / 2f else size * 0.24f
+                clipPath.reset()
+                clipPath.addRoundRect(dst, rad, rad, Path.Direction.CW)
+                val save = c.save()
+                c.clipPath(clipPath)
+                c.drawBitmap(art, null, dst, bitmapPaint)
+                c.restoreToCount(save)
+            }
+        } else {
+            iconPaint.color = tint
+            iconPaint.alpha = a255
+            GlyphPainter.draw(c, a.glyph, cx, cy, size, iconPaint)
+        }
+    }
+
+    /**
+     * iOS-style numeric transition: each digit that changes rolls up and out while the new one
+     * rolls in from below. Text is drawn right-aligned at [right].
+     */
+    private fun drawRolling(c: Canvas, key: String, text: String, right: Float, baseline: Float, paint: Paint) {
+        val now = SystemClock.uptimeMillis()
+        val r = rolls.getOrPut(key) { Roll(text, text, 0L) }
+        if (r.cur != text) {
+            r.prev = r.cur
+            r.cur = text
+            r.at = now
+            rollActiveUntil = max(rollActiveUntil, now + 320L)
+        }
+        val x0 = right - paint.measureText(text)
+        val p = ((now - r.at) / 300f).coerceIn(0f, 1f)
+        if (p >= 1f || r.prev.length != text.length) {
+            c.drawText(text, x0, baseline, paint)
+            return
+        }
+        val e = 1f - (1f - p) * (1f - p) * (1f - p)
+        val baseAlpha = paint.alpha
+        val h = paint.textSize * 0.85f
+        for (i in text.indices) {
+            val cx = x0 + paint.measureText(text, 0, i)
+            val ch = text[i].toString()
+            val old = r.prev[i].toString()
+            if (old == ch) {
+                c.drawText(ch, cx, baseline, paint)
+                continue
+            }
+            val cw = paint.measureText(ch)
+            val save = c.save()
+            c.clipRect(cx - dp(1f), baseline + paint.ascent() - dp(1f), cx + cw + dp(1f), baseline + paint.descent() + dp(1f))
+            paint.alpha = (baseAlpha * (1f - e)).roundToInt()
+            c.drawText(old, cx, baseline - e * h, paint)
+            paint.alpha = (baseAlpha * e).roundToInt()
+            c.drawText(ch, cx, baseline + (1f - e) * h, paint)
+            paint.alpha = baseAlpha
+            c.restoreToCount(save)
+        }
+    }
+
+    private fun drawPadlock(c: Canvas, cx: Float, cy: Float, size: Float, open: Float, alpha: Float) {
+        val a255 = (alpha * 255).roundToInt()
+        val bw = size * 0.66f
+        val bh = size * 0.5f
+        val bodyTop = cy - bh * 0.1f
+        fillPaint.shader = null
+        fillPaint.color = Color.WHITE
+        fillPaint.alpha = a255
+        c.drawRoundRect(cx - bw / 2f, bodyTop, cx + bw / 2f, bodyTop + bh, size * 0.12f, size * 0.12f, fillPaint)
+        val r = bw * 0.3f
+        val leg = size * 0.12f
+        padlockPath.reset()
+        padlockPath.moveTo(cx - r, bodyTop + dp(1f))
+        padlockPath.lineTo(cx - r, bodyTop - leg)
+        padlockPath.arcTo(cx - r, bodyTop - leg - r, cx + r, bodyTop - leg + r, 180f, 180f, false)
+        padlockPath.lineTo(cx + r, bodyTop + dp(1f))
+        strokePaint.color = Color.WHITE
+        strokePaint.alpha = a255
+        strokePaint.strokeWidth = size * 0.11f
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        val save = c.save()
+        // Open: the shackle pops up and swings out around its right leg.
+        c.translate(0f, -size * 0.14f * open)
+        c.rotate(-32f * open, cx + r, bodyTop)
+        c.drawPath(padlockPath, strokePaint)
+        c.restoreToCount(save)
+    }
+
+    private fun drawEqualizer(c: Canvas, x: Float, cy: Float, w: Float, maxH: Float, color: Int, alpha: Float) {
+        val bars = 4
+        val barW = w / (bars + (bars - 1) * 0.6f)
+        val gap = barW * 0.6f
+        fillPaint.shader = null
+        fillPaint.color = color
+        fillPaint.alpha = (alpha * 255).roundToInt()
+        val t = ambientTime
+        for (i in 0 until bars) {
+            val amp = 0.3f + 0.7f * abs(sin(t * (4.3f + i * 1.9f) + i * 1.7f)) * (0.65f + 0.35f * sin(t * 1.7f + i * 2.1f))
+            val bh = maxH * amp.coerceIn(0.2f, 1f)
+            val bx = x + i * (barW + gap)
+            c.drawRoundRect(bx, cy - bh / 2f, bx + barW, cy + bh / 2f, barW / 2f, barW / 2f, fillPaint)
+        }
+    }
+
+    private fun drawRing(c: Canvas, cx: Float, cy: Float, radius: Float, fraction: Float, color: Int, alpha: Float) {
+        strokePaint.strokeWidth = dp(2.5f)
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.color = Color.WHITE
+        strokePaint.alpha = (alpha * 50).roundToInt()
+        c.drawCircle(cx, cy, radius, strokePaint)
+        strokePaint.color = color
+        strokePaint.alpha = (alpha * 255).roundToInt()
+        c.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, 360f * fraction.coerceIn(0f, 1f), false, strokePaint)
+    }
+
+    private fun drawBar(c: Canvas, l: Float, t: Float, r: Float, h: Float, f: Float, segments: Int, color: Int, alpha: Float) {
+        val rad = h / 2f
+        fillPaint.shader = null
+        if (segments > 1) {
+            val gap = dp(4f)
+            val segW = (r - l - gap * (segments - 1)) / segments
+            for (i in 0 until segments) {
+                val sl = l + i * (segW + gap)
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = (alpha * 45).roundToInt()
+                c.drawRoundRect(sl, t, sl + segW, t + h, rad, rad, fillPaint)
+                val segFill = (f * segments - i).coerceIn(0f, 1f)
+                if (segFill > 0f) {
+                    fillPaint.color = color
+                    fillPaint.alpha = (alpha * 255).roundToInt()
+                    c.drawRoundRect(sl, t, sl + max(segW * segFill, h), t + h, rad, rad, fillPaint)
+                }
+            }
+        } else {
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = (alpha * 45).roundToInt()
+            c.drawRoundRect(l, t, r, t + h, rad, rad, fillPaint)
+            fillPaint.color = color
+            fillPaint.alpha = (alpha * 255).roundToInt()
+            c.drawRoundRect(l, t, l + max((r - l) * f, h), t + h, rad, rad, fillPaint)
+        }
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────
+    private fun accentOf(a: LiveActivity, urgent: Boolean): Int = when {
+        urgent -> 0xFFFF9F0A.toInt()                                  // only "about to happen" gets colour
+        a.kind == ActivityKind.RECORDING -> 0xFFFF3B30.toInt()            // recording is always red
+        a.kind == ActivityKind.CHARGING || (a.kind == ActivityKind.SYSTEM_EVENT && a.batteryLevel != null) ->
+            if ((a.batteryLevel ?: 1f) <= 0.2f) 0xFFFF453A.toInt() else 0xFF34C759.toInt()
+        !config.colorful -> Color.WHITE                                  // clean, premium monochrome
+        a.accent != 0 -> a.accent
+        else -> monetA
+    }
+
+    private fun tintedTrailing(kind: ActivityKind) = kind == ActivityKind.TIMER || kind == ActivityKind.CHARGING ||
+        kind == ActivityKind.NAVIGATION || kind == ActivityKind.RIDESHARE || kind == ActivityKind.DELIVERY ||
+        kind == ActivityKind.ACTIVE_CALL
+
+    private fun ringFraction(a: LiveActivity, now: Long): Float? {
+        val end = a.countdownEndElapsed
+        val total = a.countdownTotalMs
+        if (end != null && total != null && total > 0L) return ((end - now).toFloat() / total).coerceIn(0f, 1f)
+        return a.progress
+    }
+
+    private fun trailingFor(a: LiveActivity, now: Long): String {
+        val end = a.countdownEndElapsed
+        if (end != null) return formatTime((end - now).coerceAtLeast(0L), roundUp = true)
+        val start = a.chronometerStartWall
+        if (start != null) return formatTime(System.currentTimeMillis() - start, roundUp = false)
+        return a.compactTrailing
+    }
+
+    private fun formatTime(ms: Long, roundUp: Boolean): String {
+        val clamped = ms.coerceAtLeast(0L)
+        val total = if (roundUp) (clamped + 999L) / 1000L else clamped / 1000L
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
+    }
+
+    /**
+     * Too long? First shrink the text (down to 72 %), only then cut it with "…". The paint size
+     * is restored after [draw].
+     */
+    private inline fun shrinkFit(text: String, paint: TextPaint, maxW: Float, draw: (String) -> Unit) {
+        val old = paint.textSize
+        val w = paint.measureText(text)
+        if (maxW > 0f && w > maxW) paint.textSize = max(old * maxW / w, old * 0.72f)
+        draw(fit(text, paint, maxW))
+        paint.textSize = old
+    }
+
+    private fun fit(text: String, paint: TextPaint, maxW: Float): String =
+        if (maxW <= 0f) "" else TextUtils.ellipsize(text, paint, maxW, TextUtils.TruncateAt.END).toString()
+
+    private fun textCenter(p: Paint) = -(p.ascent() + p.descent()) / 2f
+
+    private fun lerpColor(from: Int, to: Int, t: Float): Int {
+        fun ch(a: Int, b: Int): Int {
+            val v = a + ((b - a) * t).roundToInt()
+            return if (abs(b - v) <= 2) b else v
+        }
+        return Color.argb(
+            ch(Color.alpha(from), Color.alpha(to)),
+            ch(Color.red(from), Color.red(to)),
+            ch(Color.green(from), Color.green(to)),
+            ch(Color.blue(from), Color.blue(to)),
+        )
+    }
+
+    private fun openStudio() {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(context, com.day.auraglass.studio.MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    private fun openSource() {
+        val focus = state.expanded ?: state.primary ?: return
+        if (!previewMode) PendingIntents.send(context, focus.contentIntent)
+    }
+
+    // ── Touch ──────────────────────────────────────────────────────────
+    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event)
+
+    /** Entry point for the invisible touch window (events already in this view's coordinates). */
+    fun handleTouch(event: MotionEvent): Boolean = gestures.onTouchEvent(event)
+
+    fun handleHover(event: MotionEvent): Boolean = onHoverEvent(event)
+
+    private fun isInsideMain(x: Float, y: Float): Boolean {
+        tmpRect.set(mainRect)
+        tmpRect.inset(-dp(6f), -dp(6f))
+        return tmpRect.contains(x, y)
+    }
+
+    private fun isInsideBubble(x: Float, y: Float): Boolean =
+        bubbleDrawnR > dp(4f) && hypot(x - bubbleCx, y - bubbleCy) <= bubbleDrawnR + dp(8f)
+
+    private fun isInsideBubble2(x: Float, y: Float): Boolean =
+        bubble2DrawnR > dp(4f) && hypot(x - bubble2Cx, y - bubbleCy) <= bubble2DrawnR + dp(8f)
+
+    override fun onDown(x: Float, y: Float): Boolean {
+        if (docked || (state.mode == Mode.DORMANT && !config.alwaysOn)) return false
+        val inMain = isInsideMain(x, y)
+        val inBubble = isInsideBubble(x, y)
+        val inBubble2 = isInsideBubble2(x, y)
+        if (!inMain && !inBubble && !inBubble2) return false
+        downOnBubble = inBubble && !inMain
+        downOnBubble2 = inBubble2 && !inMain
+        dragging = true
+        downSeek = hits.firstOrNull { it is SeekHit && it.rect.contains(x, y) } as? SeekHit
+        scrubFraction = -1f
+        stretchCrossed = false
+        return true
+    }
+
+    /** A touch landed somewhere else on the screen: an open island folds back, like iOS. */
+    fun onOutsideTouch() {
+        if (!config.tapOutsideCloses || previewMode) return
+        if (state.mode == Mode.EXPANDED || state.mode == Mode.DECK) {
+            peeking = false
+            orchestrator.collapse()
+        }
+    }
+
+    override fun onTap(x: Float, y: Float) {
+        dragging = false
+        scheduleFrame()               // settle pass shrinks the window back around the island
+        if (state.mode == Mode.DORMANT) {
+            if (state.tucked > 0) {                      // tap the camera to bring them back
+                haptics.click()
+                orchestrator.untuckAll()
+            }
+            return                                       // empty island: touching it does nothing
+        }
+        if (state.tucked > 0 && x < centerX() - motion.width.value / 2f - dp(2f)) {
+            haptics.click()
+            orchestrator.untuckAll()                     // tapped the tucked dot
+            return
+        }
+        val hit = hits.firstOrNull { it.rect.contains(x, y) }
+        if (hit != null) {
+            when (hit) {
+                is ActionHit -> {
+                    haptics.click()
+                    pressedKey = hit.action.key
+                    skipAt[hit.action.key] = SystemClock.uptimeMillis()
+                    mediaAnimUntil = SystemClock.uptimeMillis() + 700L
+                    motion.press.snapTo(0.78f)      // squish…
+                    motion.press.target = 1f        // …and spring back
+                    scheduleFrame()
+                    hit.action.perform()
+                }
+                is SeekHit -> {
+                    val f = ((x - hit.rect.left) / hit.rect.width()).coerceIn(0f, 1f)
+                    hit.seek.seekTo((f * hit.seek.durationMs).toLong())
+                    haptics.tick()
+                }
+                is RowHit -> {
+                    haptics.click()
+                    orchestrator.promote(hit.id)
+                }
+            }
+            return
+        }
+        when {
+            downOnBubble -> {
+                haptics.click()
+                state.secondary?.let { orchestrator.expand(it.id) }
+            }
+            downOnBubble2 -> {
+                haptics.click()
+                state.queue.firstOrNull()?.let { orchestrator.expand(it.id) }
+            }
+            state.mode == Mode.COMPACT || state.mode == Mode.SPLIT -> {
+                haptics.click()
+                orchestrator.expand()
+            }
+            else -> {
+                haptics.tick()
+                openSource()
+                orchestrator.collapse()
+            }
+        }
+    }
+
+    override fun onLongPress(x: Float, y: Float) {
+        dragging = false
+        scheduleFrame()
+        if (state.mode == Mode.DORMANT) return
+        haptics.thud()
+        // Hold an activity → open its app (like iPhone). The bubble opens the bubble's app.
+        val target = when {
+            downOnBubble -> state.secondary
+            downOnBubble2 -> state.queue.firstOrNull()
+            else -> state.expanded ?: state.primary
+        }
+        val intent = target?.contentIntent
+        val pkg = target?.sourcePackage
+        if (intent == null && pkg != null && !previewMode) {
+            openApp(pkg)                               // no tap action (e.g. Spotify): just open the app
+            orchestrator.collapse()
+        } else if (intent != null && !previewMode) {
+            val ok = PendingIntents.send(context, intent)
+            if (!ok && pkg != null) openApp(pkg)
+            orchestrator.collapse()
+        } else if (target != null) {
+            orchestrator.expand(target.id)       // nothing to open (demo): show it instead
+        }
+    }
+
+    private fun openApp(pkg: String) {
+        val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
+        runCatching { context.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    override fun onVerticalDrag(dy: Float) {
+        val maxS = dp(30f)
+        val s = if (dy >= 0f) {
+            maxS * (1f - 1f / (dy / (maxS * 1.6f) + 1f))           // rubber band: resists more the further you pull
+        } else {
+            -maxS * 0.5f * (1f - 1f / (-dy / (maxS * 1.6f) + 1f))
+        }
+        motion.stretch.drag(s)
+        val crossed = dy > dp(44f)
+        if (crossed != stretchCrossed) {
+            stretchCrossed = crossed
+            if (crossed) haptics.tick()
+        }
+        scheduleFrame()
+    }
+
+    override fun onVerticalRelease(dy: Float, vy: Float) {
+        dragging = false
+        if (state.mode == Mode.DORMANT && state.tucked > 0) {
+            // Pull the tucked activities back out.
+            motion.stretch.target = 0f
+            if (dy > dp(12f) || vy > dp(500f)) {
+                haptics.click()
+                orchestrator.untuckAll()
+            }
+            scheduleFrame()
+            return
+        }
+        if (state.mode == Mode.DORMANT) {
+            // Idle island: pull down for notifications, pull further for quick settings.
+            motion.stretch.target = 0f
+            motion.stretch.addVelocity(vy * 0.12f)
+            if (dy > dp(110f)) host?.performGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+            else if (dy > dp(20f) || vy > dp(700f)) host?.performGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            scheduleFrame()
+            return
+        }
+        motion.stretch.target = 0f
+        motion.stretch.addVelocity(vy * 0.12f)
+        val open = dy > dp(44f) || vy > dp(1100f)
+        val close = dy < -dp(22f) || vy < -dp(900f)
+        when {
+            open && (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT) ->
+                orchestrator.expand(
+                    when {
+                        downOnBubble -> state.secondary?.id
+                        downOnBubble2 -> state.queue.firstOrNull()?.id
+                        else -> null
+                    },
+                )
+            open && state.mode == Mode.EXPANDED && state.stack.size >= 3 -> {
+                haptics.click()
+                orchestrator.toggleDeck()
+            }
+            open && (state.mode == Mode.EXPANDED || state.mode == Mode.DECK) -> {
+                orchestrator.collapse()
+                host?.performGlobal(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            }
+            close && (state.mode == Mode.EXPANDED || state.mode == Mode.DECK) -> {
+                haptics.tick()
+                orchestrator.collapse()
+            }
+            // Swipe up on a pill: tuck it into the camera (it keeps running; a dot shows it's there).
+            close && (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT) -> {
+                val target = when {
+                    downOnBubble -> state.secondary
+                    downOnBubble2 -> state.queue.firstOrNull()
+                    else -> state.primary
+                }
+                if (target != null && target.kind != ActivityKind.LOCK) {
+                    haptics.click()
+                    orchestrator.tuck(target.id)
+                }
+            }
+        }
+        scheduleFrame()
+    }
+
+    override fun onHorizontalDrag(dx: Float, x0: Float, y0: Float) {
+        val seek = downSeek ?: return
+        scrubFraction = ((x0 + dx - seek.rect.left) / seek.rect.width()).coerceIn(0f, 1f)
+        scheduleFrame()
+    }
+
+    override fun onHorizontalRelease(dx: Float, vx: Float, x0: Float, y0: Float) {
+        dragging = false
+        scheduleFrame()
+        val seek = downSeek
+        if (seek != null) {
+            val f = scrubFraction
+            if (f >= 0f) {
+                seek.seek.seekTo((f * seek.seek.durationMs).toLong())
+                haptics.tick()
+            }
+            scrubFraction = -1f
+            downSeek = null
+            invalidate()
+            return
+        }
+        if (downOnBubble && dx < -dp(20f)) {
+            haptics.click()
+            orchestrator.swapWithBubble()
+            return
+        }
+        if (downOnBubble2 && dx > dp(20f)) {
+            haptics.click()
+            state.queue.firstOrNull()?.let { orchestrator.promote(it.id) }
+            return
+        }
+        if (abs(dx) > dp(36f) || abs(vx) > dp(700f)) {
+            haptics.tick()
+            orchestrator.cycle(if (dx < 0f) 1 else -1)
+        }
+    }
+
+    override fun onGestureCancel() {
+        dragging = false
+        motion.stretch.target = 0f
+        scrubFraction = -1f
+        downSeek = null
+        scheduleFrame()
+    }
+
+    // ── S Pen Air View ─────────────────────────────────────────────────
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        if (event.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onHoverEvent(event)
+        val inside = isInsideMain(event.x, event.y) || isInsideBubble(event.x, event.y)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                if (inside && motion.lift.target < 1f) {
+                    motion.lift.target = 1f                        // magnetic glass lift
+                    haptics.tick()
+                    postDelayed(peekRunnable, 450L)                // hold to quick-peek
+                    scheduleFrame()
+                } else if (!inside && motion.lift.target > 0f) {
+                    endHover()
+                }
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> endHover()
+        }
+        return true
+    }
+
+    private fun endHover() {
+        motion.lift.target = 0f
+        removeCallbacks(peekRunnable)
+        if (peeking) {
+            peeking = false
+            orchestrator.collapse()
+        }
+        scheduleFrame()
+    }
+}

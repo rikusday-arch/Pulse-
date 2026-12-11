@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pulse</string>
+    <string name="a11y_label">Pulse Island</string>
+    <string name="a11y_description">Draws the Pulse live island around your front camera. It only listens for which app is in front so per-app hide rules work. It does not read screen content.</string>
+    <string name="listener_label">Pulse Live Activities</string>
+</resources>
