@@ -14,9 +14,9 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse 4.0 (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse-4.0.apk)**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.0.1**
 
-Open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings.
+Open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings. Pulse tells you in the app when an update is available.
 
 ## What it shows
 
@@ -55,13 +55,17 @@ Optional: allow the **audio permission** for the beat-synced waveform. Pulse lis
 
 ## Privacy
 
-Pulse works entirely on your phone. It has no internet access to send anything anywhere, no accounts and no analytics.
+Pulse works entirely on your phone: no accounts, no analytics, and nothing about you is ever sent anywhere. Its only internet use is checking this GitHub page for a newer version (`update.json`).
 
 ## Known limits
 
 - Always On Display screens don't show other apps' windows, so the island isn't visible on AOD.
 - Some clock apps (like Samsung Clock) don't always share their timer data with other apps.
 - Some phone makers aggressively close background apps. Set Pulse's battery use to "Unrestricted".
+
+## What's new
+
+**4.0.1**: This update contains bug fixes.
 
 ## Ideas & bugs
 
