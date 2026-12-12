@@ -16,7 +16,24 @@ Pulse turns the area around your front camera into a living black island that sh
 
 **[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5**
 
-Open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings. Pulse tells you in the app when an update is available.
+### What's new in 4.5
+
+- Fits your status bar: the island and bubbles fill the free space and make room for silent, Do Not Disturb, hotspot and more
+- The first bubble now sits on the clock side, so the island can be bigger
+- Pull-down peek, and smoother opening and closing
+- Long titles scroll instead of being cut off; times never get squeezed out
+- All progress is now white with a soft glow
+- New charging look (wired and wireless)
+- Quick Share and AirDrop transfers
+- Washers and appliances show their status and cycle
+- South African deliveries: Mr D, Checkers Sixty60, Pick n Pay asap!, Takealot
+- S Pen: pen out / in moment, hover to scrub music, hover a bubble to preview (hover works with any stylus)
+- Battery-smart frame rate: 120 Hz while it moves, down to 1 Hz at rest
+- Fixed Spotify showing up after unlocking when nothing was playing
+
+<sub>Earlier: 4.0.1 · bug fixes.</sub>
+
+**Installing:** open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings. Pulse tells you in the app when an update is available.
 
 ## What it shows
 
@@ -65,24 +82,6 @@ Pulse works entirely on your phone: no accounts, no analytics, and nothing about
 - Always On Display screens don't show other apps' windows, so the island isn't visible on AOD.
 - Some clock apps (like Samsung Clock) don't always share their timer data with other apps.
 - Some phone makers aggressively close background apps. Set Pulse's battery use to "Unrestricted".
-
-## What's new
-
-**4.5**
-- Fits your status bar: the island and bubbles fill the free space and make room for silent, Do Not Disturb, hotspot and more
-- The first bubble now sits on the clock side, so the island can be bigger
-- Pull-down peek, and smoother opening and closing
-- Long titles scroll instead of being cut off; times never get squeezed out
-- All progress is now white with a soft glow
-- New charging look (wired and wireless)
-- Quick Share and AirDrop transfers
-- Washers and appliances show their status and cycle
-- South African deliveries: Mr D, Checkers Sixty60, Pick n Pay asap!, Takealot
-- S Pen: pen out / in moment, hover to scrub music, hover a bubble to preview (hover works with any stylus)
-- Battery-smart frame rate: 120 Hz while it moves, down to 1 Hz at rest
-- Fixed Spotify showing up after unlocking when nothing was playing
-
-**4.0.1**: This update contains bug fixes.
 
 ## Ideas & bugs
 
