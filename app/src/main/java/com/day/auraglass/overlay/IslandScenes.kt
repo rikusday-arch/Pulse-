@@ -59,6 +59,25 @@ class IslandScenes(private val density: Float) {
         c.restoreToCount(s)
     }
 
+    private val glowGlyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(7f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val glowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+
+    /** A glyph with a soft light halo behind it. */
+    private fun glowingGlyph(c: Canvas, g: Glyph, x: Float, y: Float, size: Float, color: Int, alpha: Float, glow: Float, scale: Float = 1f) {
+        if (alpha <= 0.01f) return
+        glowGlyph.color = color
+        glowGlyph.alpha = a255(alpha * glow)
+        val s = c.save()
+        if (scale != 1f) c.scale(scale, scale, x, y)
+        GlyphPainter.draw(c, g, x, y, size * 1.05f, glowGlyph)
+        c.restoreToCount(s)
+        glyph(c, g, x, y, size, color, alpha, scale = scale)
+    }
+
     private fun clipToPill(c: Canvas, cx: Float, cy: Float, w: Float, h: Float, r: Float): Int {
         val s = c.save()
         clip.reset()
@@ -100,6 +119,8 @@ class IslandScenes(private val density: Float) {
             "hotspot-off" -> hotspot(c, wg, cy, t, alpha, on = false)
             "bt" -> bluetooth(c, wg, cy, t, alpha, a.glyph, a.batteryLevel)
             "watch-off" -> watchOff(c, wg, cy, t, alpha)
+            "pen-out" -> pen(c, wg, cy, t, alpha, out = true)
+            "pen-in" -> pen(c, wg, cy, t, alpha, out = false)
             "volume" -> volume(c, wg, cy, t, alpha, a.progress ?: 0f)
             "net-off" -> network(c, wg, cy, t, alpha, on = false)
             "net-on" -> network(c, wg, cy, t, alpha, on = true)
@@ -291,7 +312,7 @@ class IslandScenes(private val density: Float) {
         }
         val cloudA = if (on) 0.35f + 0.65f * span(t, 0.6f, 1.0f) else 1f - 0.6f * span(t, 0.3f, 0.9f)
         glyph(c, Glyph.CLOUD, wg.right, cy, wg.size, Color.WHITE, alpha * cloudA)
-        if (on) doneTick(c, wg.right + wg.size * 0.42f, cy + wg.size * 0.3f, wg.size * 0.5f, t - 0.9f, alpha, 0xFF4CD964.toInt())
+        if (on) doneTick(c, wg.right + wg.size * 0.42f, cy + wg.size * 0.3f, wg.size * 0.5f, t - 0.9f, alpha, Color.WHITE)
     }
 
     /** Overheating: a thermometer filling up and heat shimmering off it. */
@@ -464,47 +485,51 @@ class IslandScenes(private val density: Float) {
      * Premium cell: hairline shell, nub, a crisp gradient charge with a soft glass highlight
      * and (while charging) a slow sheen gliding through it.
      */
+    /**
+     * iOS-style cell: hairline shell and nub, a solid light charge with a soft glow, and (while
+     * charging) a slow sheen gliding through it. Red only when low.
+     */
     fun battery(c: Canvas, l: Float, top: Float, bw: Float, bh: Float, level: Float, alpha: Float, t: Float, charging: Boolean, scheme: Int = SCHEME_GREEN) {
-        val rr = bh * 0.3f
-        val line = max(dp(1.1f), bh * 0.055f)
+        val rr = bh * 0.32f
+        val line = max(dp(1f), bh * 0.05f)
         stroke.shader = null
         stroke.color = Color.WHITE
-        stroke.alpha = a255(alpha * 0.32f)
+        stroke.alpha = a255(alpha * 0.38f)
         stroke.strokeWidth = line
         c.drawRoundRect(l + line / 2f, top + line / 2f, l + bw - line / 2f, top + bh - line / 2f, rr, rr, stroke)
         fill.shader = null
         fill.color = Color.WHITE
-        fill.alpha = a255(alpha * 0.32f)
-        val nubW = max(dp(1.6f), bw * 0.045f)
-        c.drawRoundRect(l + bw + line, top + bh * 0.33f, l + bw + line + nubW, top + bh * 0.67f, nubW, nubW, fill)
+        fill.alpha = a255(alpha * 0.38f)
+        val nubW = max(dp(1.5f), bw * 0.04f)
+        c.drawRoundRect(l + bw + line * 0.8f, top + bh * 0.35f, l + bw + line * 0.8f + nubW, top + bh * 0.65f, nubW, nubW, fill)
 
-        val inset = line + max(dp(1.4f), bh * 0.08f)
+        val inset = line + max(dp(1.3f), bh * 0.075f)
         val fl = l + inset
         val ft = top + inset
         val fb = top + bh - inset
         val full = l + bw - inset - fl
-        val fr = fl + full * level.coerceIn(0.03f, 1f)
+        val fr = fl + full * level.coerceIn(0.04f, 1f)
         val ir = (rr - inset * 0.6f).coerceAtLeast(dp(1.5f))
-        val (c0, c1) = when (scheme) {
-            SCHEME_RED -> 0xFFFF6961.toInt() to 0xFFE0352B.toInt()
-            SCHEME_AMBER -> 0xFFFFE066.toInt() to 0xFFF2B705.toInt()
-            else -> 0xFF5BE584.toInt() to 0xFF24B24E.toInt()
+        val col = when (scheme) {
+            SCHEME_RED -> 0xFFFF5A52.toInt()
+            SCHEME_AMBER -> 0xFFFFD60A.toInt()
+            else -> Color.WHITE
         }
-        fill.shader = android.graphics.LinearGradient(0f, ft, 0f, fb, c0, c1, android.graphics.Shader.TileMode.CLAMP)
+        // Soft glow first, then the crisp charge.
+        glowFill.color = col
+        glowFill.alpha = a255(alpha * (if (charging) 0.42f + 0.12f * sin(t * 2.2f) else 0.3f))
+        c.drawRoundRect(fl, ft, fr, fb, ir, ir, glowFill)
+        fill.color = col
         fill.alpha = a255(alpha)
         c.drawRoundRect(fl, ft, fr, fb, ir, ir, fill)
-        // Glass highlight on the upper third.
-        fill.shader = android.graphics.LinearGradient(0f, ft, 0f, ft + (fb - ft) * 0.55f,
-            0x55FFFFFF, 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
-        c.drawRoundRect(fl, ft, fr, ft + (fb - ft) * 0.55f, ir, ir, fill)
-        if (charging && fr - fl > dp(4f)) {
-            val ph = (t % 2.4f) / 2.4f
-            val band = max(dp(10f), (fr - fl) * 0.45f)
+        if (charging && fr - fl > dp(6f)) {
+            val ph = (t % 2.8f) / 2.8f
+            val band = max(dp(12f), (fr - fl) * 0.5f)
             val sx = fl - band + (fr - fl + 2f * band) * inOut(ph)
             val s = c.save()
             c.clipRect(fl, ft, fr, fb)
             fill.shader = android.graphics.LinearGradient(sx - band / 2f, 0f, sx + band / 2f, 0f,
-                intArrayOf(0x00FFFFFF, 0x59FFFFFF, 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
+                intArrayOf(0x00000000, 0x22000000, 0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
             c.drawRect(sx - band / 2f, ft, sx + band / 2f, fb, fill)
             c.restoreToCount(s)
         }
@@ -543,7 +568,7 @@ class IslandScenes(private val density: Float) {
     }
 
     private fun hotspot(c: Canvas, wg: Wings, cy: Float, t: Float, alpha: Float, on: Boolean) {
-        val green = 0xFF30D158.toInt()
+        val green = Color.WHITE
         val col = if (on) green else 0xFF8E8E93.toInt()
         fill.shader = null
         stroke.shader = null
@@ -595,6 +620,54 @@ class IslandScenes(private val density: Float) {
         }
     }
 
+    /**
+     * S Pen: out — the pen springs up out of its slot and gives a little "ready" wiggle, with a
+     * glint on the right; in — it slides down home and a tick confirms it's attached.
+     */
+    private fun pen(c: Canvas, wg: Wings, cy: Float, t: Float, alpha: Float, out: Boolean) {
+        val size = wg.size
+        val slotY = cy + size * 0.42f
+        // The slot: a short hairline the pen lives in.
+        stroke.shader = null
+        stroke.color = Color.WHITE
+        stroke.strokeWidth = dp(1.4f)
+        stroke.alpha = a255(alpha * 0.35f)
+        c.drawLine(wg.left - size * 0.45f, slotY, wg.left + size * 0.45f, slotY, stroke)
+        val k = if (out) springy(span(t, 0.05f, 0.9f)) else 1f - outCubic(span(t, 0.1f, 0.7f))
+        val drop = (1f - k) * size * 0.9f
+        val wiggle = if (out) 9f * exp(-3.5f * (t - 0.8f).coerceAtLeast(0f)) * sin((t - 0.8f).coerceAtLeast(0f) * 18f) else 0f
+        val sv = c.save()
+        c.clipRect(wg.left - size, cy - size * 1.2f, wg.left + size, slotY)
+        glowingGlyph(c, Glyph.PEN, wg.left, cy - size * 0.05f + drop, size * 0.82f, Color.WHITE, alpha, glow = 0.35f)
+        c.restoreToCount(sv)
+        if (out) {
+            // A four-point glint pops on the right as the pen comes free.
+            val g = springy(span(t, 0.5f, 1.2f))
+            val r = size * 0.32f * g
+            if (r > 0.5f) {
+                val sv2 = c.save()
+                c.rotate(wiggle * 2f, wg.right, cy)
+                path.reset()
+                path.moveTo(wg.right, cy - r)
+                path.quadTo(wg.right, cy, wg.right + r, cy)
+                path.quadTo(wg.right, cy, wg.right, cy + r)
+                path.quadTo(wg.right, cy, wg.right - r, cy)
+                path.quadTo(wg.right, cy, wg.right, cy - r)
+                path.close()
+                glowFill.color = Color.WHITE
+                glowFill.alpha = a255(alpha * 0.5f)
+                c.drawPath(path, glowFill)
+                fill.shader = null
+                fill.color = Color.WHITE
+                fill.alpha = a255(alpha)
+                c.drawPath(path, fill)
+                c.restoreToCount(sv2)
+            }
+        } else {
+            doneTick(c, wg.right, cy, size * 0.7f, t - 0.65f, alpha, Color.WHITE)
+        }
+    }
+
     private fun bluetooth(c: Canvas, wg: Wings, cy: Float, t: Float, alpha: Float, device: Glyph, battery: Float? = null) {
         val blue = Color.WHITE
         val pop = springy(span(t, 0f, 0.8f))
@@ -618,7 +691,7 @@ class IslandScenes(private val density: Float) {
             stroke.color = Color.WHITE
             stroke.alpha = a255(alpha * 0.18f)
             c.drawCircle(wg.right, cy, rr, stroke)
-            stroke.color = if (battery <= 0.2f) 0xFFFF6961.toInt() else 0xFF4CD964.toInt()
+            stroke.color = if (battery <= 0.2f) 0xFFFF6961.toInt() else Color.WHITE
             stroke.alpha = a255(alpha)
             rect.set(wg.right - rr, cy - rr, wg.right + rr, cy + rr)
             c.drawArc(rect, -90f, 360f * battery * fillK, false, stroke)
@@ -634,33 +707,36 @@ class IslandScenes(private val density: Float) {
         val wg = wings(cx, w, h, camGap, contentH)
         val s = clipToPill(c, cx, cy, w, h, r)
         val level = a.batteryLevel ?: 0.5f
-        val scheme = if (level <= 0.2f) SCHEME_RED else SCHEME_GREEN
+        val low = level <= 0.2f
+        val col = if (low) 0xFFFF5A52.toInt() else Color.WHITE
+        val breathe = 0.5f + 0.5f * sin(t * 2.2f)
         if (a.variant == "wireless") {
-            // Soft ripples off the coil, white and quiet; the charge ring carries the colour.
+            // Wireless: a thin level ring around the bolt, one quiet ripple off the coil.
+            val rr = wg.size * 0.44f
+            val ph = (t * 0.35f) % 1f
             stroke.shader = null
             stroke.color = Color.WHITE
-            stroke.strokeWidth = dp(1.1f)
-            for (i in 0 until 3) {
-                val ph = ((t * 0.42f - i / 3f) % 1f + 1f) % 1f
-                stroke.alpha = a255(alpha * (1f - ph) * 0.45f)
-                c.drawCircle(wg.left, cy, wg.size * (0.46f + 0.7f * inOut(ph)), stroke)
-            }
-            val rr = wg.size * 0.42f
-            stroke.strokeWidth = dp(2.4f)
+            stroke.strokeWidth = dp(1f)
+            stroke.alpha = a255(alpha * (1f - ph) * 0.35f)
+            c.drawCircle(wg.left, cy, rr + dp(2f) + dp(9f) * inOut(ph), stroke)
+            stroke.strokeWidth = dp(2f)
             stroke.alpha = a255(alpha * 0.16f)
             c.drawCircle(wg.left, cy, rr, stroke)
-            stroke.color = if (scheme == SCHEME_RED) 0xFFFF6961.toInt() else 0xFF4CD964.toInt()
-            stroke.alpha = a255(alpha)
             rect.set(wg.left - rr, cy - rr, wg.left + rr, cy + rr)
+            glowFill.style = Paint.Style.STROKE
+            glowFill.strokeWidth = dp(3f)
+            glowFill.color = col
+            glowFill.alpha = a255(alpha * 0.45f)
+            c.drawArc(rect, -90f, 360f * level, false, glowFill)
+            glowFill.style = Paint.Style.FILL
+            stroke.color = col
+            stroke.alpha = a255(alpha)
             c.drawArc(rect, -90f, 360f * level, false, stroke)
-            glyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.55f, Color.WHITE, alpha, scale = 1f + 0.06f * sin(t * 2.6f))
+            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.5f, Color.WHITE, alpha, glow = 0.35f + 0.25f * breathe)
         } else {
-            val bw = wg.size * 1.5f
-            val bh = wg.size * 0.72f
-            val l = wg.left - bw / 2f - dp(1f)
-            battery(c, l, cy - bh / 2f, bw, bh, level, alpha, t, charging = true, scheme = scheme)
-            // A crisp bolt floats on the cell, breathing gently.
-            glyph(c, Glyph.BOLT, l + bw / 2f, cy, bh * 0.82f, Color.WHITE, alpha * (0.85f + 0.15f * sin(t * 2.2f)))
+            // Wired: just a crisp bolt with a soft breathing halo; the % sits on the right.
+            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.78f, col, alpha, glow = 0.45f + 0.35f * breathe,
+                scale = 1f + 0.03f * breathe)
         }
         c.restoreToCount(s)
     }
@@ -989,10 +1065,10 @@ class IslandScenes(private val density: Float) {
         stroke.alpha = a255(alpha)
         stroke.strokeWidth = dp(1.4f)
         c.drawRoundRect(x - pw / 2f, y - ph / 2f, x + pw / 2f, y + ph / 2f, dp(3f), dp(3f), stroke)
-        glyph(c, Glyph.BOLT, x, y, s * 0.42f, 0xFF4CD964.toInt(), alpha)
+        glyph(c, Glyph.BOLT, x, y, s * 0.42f, Color.WHITE, alpha)
         for (i in 0 until 3) {
             val p = ((t * 0.5f + i / 3f) % 1f)
-            stroke.color = 0xFF4CD964.toInt()
+            stroke.color = Color.WHITE
             stroke.alpha = a255(alpha * (1f - p) * 0.8f)
             stroke.strokeWidth = dp(1.3f)
             val rr = s * (0.42f + 0.5f * p)
@@ -1049,7 +1125,7 @@ class IslandScenes(private val density: Float) {
         fill.color = Color.WHITE
         fill.alpha = a255(alpha * 0.14f)
         c.drawRoundRect(l, y - h / 2f, r, y + h / 2f, h / 2f, h / 2f, fill)
-        val col = blend(Color.WHITE, 0xFF4CD964.toInt(), done)
+        val col = blend(Color.WHITE, Color.WHITE, done)
         if (f == null) {
             val ph = (t % 1.5f) / 1.5f
             val segW = (r - l) * 0.28f

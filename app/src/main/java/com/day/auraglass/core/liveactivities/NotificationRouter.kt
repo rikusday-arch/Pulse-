@@ -81,6 +81,7 @@ class NotificationRouter(context: Context, private val orchestrator: ActivityOrc
 
     fun onRemoved(sbn: StatusBarNotification) {
         val id = keyToId.remove(sbn.key) ?: return
+        if (keyToId.containsValue(id)) return          // another notification still feeds this activity
         TimerParser.forget(id)
         // A download that disappears near the end finished: play the tick instead of vanishing.
         val dl = orchestrator.get(id)

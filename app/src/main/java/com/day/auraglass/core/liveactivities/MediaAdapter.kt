@@ -89,6 +89,10 @@ class MediaAdapter(
         if (sibling != null) publish(sibling.controller) else orchestrator.remove(PREFIX + pkg)
     }
 
+    /** When each app was last seen actually playing, and when it was paused. */
+    private val lastPlaying = HashMap<String, Long>()
+    private val pausedAt = HashMap<String, Long>()
+
     private fun publish(c: MediaController) {
         val pkg = c.packageName
         val id = PREFIX + pkg
@@ -99,6 +103,20 @@ class MediaAdapter(
         if (md == null || st == null || (!playing && !paused)) {
             orchestrator.remove(id)
             return
+        }
+        // Spotify & co. re-announce a paused session on every unlock. A paused song only shows
+        // if it was really playing moments ago, and hides on the clock of the actual pause.
+        val now = SystemClock.elapsedRealtime()
+        if (playing) {
+            lastPlaying[pkg] = now
+            pausedAt.remove(pkg)
+        } else {
+            val played = lastPlaying[pkg]
+            if (played == null || now - played > PAUSED_TTL_MS) {
+                orchestrator.remove(id)
+                return
+            }
+            if (pausedAt[pkg] == null) pausedAt[pkg] = now
         }
 
         val label = appLabel(app, pkg)
@@ -161,7 +179,7 @@ class MediaAdapter(
                 equalizer = playing,
                 sourcePackage = pkg,
                 contentIntent = c.sessionActivity ?: notificationIntentFor(pkg),
-                autoDismissAtElapsed = if (playing) null else SystemClock.elapsedRealtime() + PAUSED_TTL_MS,
+                autoDismissAtElapsed = if (playing) null else (pausedAt[pkg] ?: now) + PAUSED_TTL_MS,
             ),
         )
     }

@@ -84,8 +84,9 @@ class IslandNotificationListener : NotificationListenerService() {
     fun diagnose(): String {
         val r = router ?: return "Notification access is off."
         val list = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
-            .sortedByDescending { (if ("oneconnect" in it.packageName || "smartthings" in it.packageName) 2 else 0) + (if (it.isOngoing) 1 else 0) }
+            .sortedByDescending { (if ("oneconnect" in it.packageName || "smartthings" in it.packageName || "share" in it.packageName || "nearby" in it.packageName) 2 else 0) + (if (it.isOngoing) 1 else 0) }
         val sb = StringBuilder("Pulse diagnostics · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}\n")
+        sb.append(OverlayController.current?.debugLayout() ?: "Layout: overlay not running").append("\n")
         val rank = android.service.notification.NotificationListenerService.Ranking()
         for (sbn in list) {
             val n = sbn.notification
@@ -121,12 +122,12 @@ class IslandNotificationListener : NotificationListenerService() {
                     if (v is android.os.Bundle) dump(v, "$indent  ", depth + 1)
                 }
             }
-            if (sbn.isOngoing || "oneconnect" in sbn.packageName) dump(e, "   · ", 0)
+            if (sbn.isOngoing || "oneconnect" in sbn.packageName || "share" in sbn.packageName) dump(e, "   · ", 0)
             runCatching { com.day.auraglass.core.liveactivities.RemoteViewsReader.read(this, sbn) }.getOrNull()?.let { f ->
                 if (f.texts.isNotEmpty()) sb.append("\n layout texts=").append(f.texts.take(8))
             }
             val (who, act) = runCatching { r.dryRun(sbn, imp) }.getOrElse { "error: ${it.message}" to null }
-            sb.append("\n → ").append(who).append(act?.let { " · kind=${it.kind} title='${it.title}' trailing='${it.compactTrailing}'" } ?: "")
+            sb.append("\n → ").append(who).append(act?.let { " · kind=${it.kind} title='${it.title}' sub='${it.subtitle}' trailing='${it.compactTrailing}'" } ?: "")
             sb.append('\n')
         }
         if (list.isEmpty()) sb.append("\n(no notifications right now)")

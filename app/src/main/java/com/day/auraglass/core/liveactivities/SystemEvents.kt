@@ -41,6 +41,7 @@ class SystemEvents(context: Context, private val orchestrator: ActivityOrchestra
                     Intent.ACTION_AIRPLANE_MODE_CHANGED -> onAirplane(i.getBooleanExtra("state", false))
                     android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> onPowerSave()
                     AudioManager.ACTION_HEADSET_PLUG -> onHeadset(i)
+                    PEN_INSERT -> onPen(i.getBooleanExtra("penInsert", true))
                 }
             } catch (e: RuntimeException) {
                 // Never let a system broadcast crash the island.
@@ -60,7 +61,9 @@ class SystemEvents(context: Context, private val orchestrator: ActivityOrchestra
             addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
             addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(AudioManager.ACTION_HEADSET_PLUG)
+            addAction(PEN_INSERT)                       // Samsung S Pen out / back in its slot
         }
+        startedAt = android.os.SystemClock.elapsedRealtime()
         app.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
         registered = true
         lastRinger = app.getSystemService(AudioManager::class.java)?.ringerMode ?: -1
@@ -225,6 +228,28 @@ class SystemEvents(context: Context, private val orchestrator: ActivityOrchestra
         )
     }
 
+    private var startedAt = 0L
+    private var lastPen: Boolean? = null
+
+    /** S Pen pulled out or clicked home: a short wordless moment. */
+    private fun onPen(inserted: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val changed = lastPen != null && lastPen != inserted
+        lastPen = inserted
+        if (now - startedAt < 2_000L || !changed) return      // sticky replay on start
+        val awake = app.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: false
+        if (!awake) return
+        flash(
+            LiveActivity(
+                id = ID, kind = ActivityKind.SYSTEM_EVENT, glyph = Glyph.PEN,
+                title = "S Pen", subtitle = if (inserted) "Attached" else "Detached", compactTrailing = "",
+                variant = if (inserted) "pen-in" else "pen-out",
+                accent = 0xFFFFFFFF.toInt(), announceKey = "pen:$now",
+            ),
+            2_600L,
+        )
+    }
+
     /** Watch link dropped while the phone is in use: a quiet "left behind?" nudge. */
     private fun onWatch(i: Intent, connected: Boolean) {
         val name = deviceName(i)
@@ -309,6 +334,7 @@ class SystemEvents(context: Context, private val orchestrator: ActivityOrchestra
         const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         /** How long an event animation stays in the island. */
         const val HOLD = 3_800L
+        const val PEN_INSERT = "com.samsung.pen.INSERT"
         val AP_NAME = Regex("^(swlan\\d*|ap\\d*|ap_br.*|softap\\d*|wlan[1-9]|wifi_ap.*|mhs\\d*)$")
     }
 }

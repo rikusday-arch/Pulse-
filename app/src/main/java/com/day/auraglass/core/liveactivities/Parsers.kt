@@ -191,7 +191,9 @@ object TimerParser : NotificationParser {
                 showChrono && n.`when` > 0L -> n.`when`
                 else -> null
             }
-            val frozen = rv?.chronoText?.takeIf { TIME.containsMatchIn(it) } ?: TIME.find(lower)?.value.orEmpty()
+            // Paused stopwatches show hundredths ("16:14.56"): drop them, the pill shows whole seconds.
+            val frozen = (rv?.chronoText?.takeIf { TIME.containsMatchIn(it) } ?: TIME.find(lower)?.value.orEmpty())
+                .replace(Regex("""[.,]\d{1,3}\b"""), "")
             return LiveActivity(
                 id = id, kind = ActivityKind.TIMER, glyph = Glyph.TIMER,
                 title = "Stopwatch", subtitle = if (paused) "Paused" else "Running",
@@ -268,6 +270,11 @@ object TimerParser : NotificationParser {
 object RideshareDeliveryParser : NotificationParser {
     private val RIDE = setOf("com.ubercab", "ee.mtakso.client", "com.lyft.android")
     private val FOOD = setOf("com.ubercab.eats", "com.dd.doordash", "com.grubhub.android", "com.deliveroo.orderapp")
+    /** South Africa: Mr D, Checkers Sixty60, Pick n Pay asap!, Takealot. Their updates are plain pushes, not ongoing. */
+    private val SA = setOf("com.mrd.food", "za.co.shoprite.sixty60", "za.co.pnp.smartshopper", "fi.android.takealot")
+    private val PROMO = Regex("""\b(?:\d+\s?%|R\s?\d+\s?off|off your|voucher|promo|deal|specials?|sale|free delivery|discount|win\b|competition)""", IGNORE)
+    private val STOPS = Regex("""(\d{1,2})\s+stops?\s+away""", IGNORE)
+    private val BOLT_FOOD = Regex("""courier|restaurant|your order|food""", IGNORE)
     private val ETA = Regex("""(\d{1,3})\s?(?:min|mins|minutes)\b""", IGNORE)
     private val PLATE = Regex("""\b[A-Z]{1,3}[ -]?\d{2,3}[ -]?\d{0,3}[ -]?[A-Z]{0,3}\b""")
     private val CAR = Regex("""(?:in an?|driving an?)\s+([A-Za-z][A-Za-z0-9 -]{2,28}?)(?=[.,·•|(]|\s+with|$)""", IGNORE)
@@ -277,10 +284,10 @@ object RideshareDeliveryParser : NotificationParser {
     private class Stage(val pattern: Regex, val index: Int, val label: String, val short: String)
 
     private val FOOD_STAGES = listOf(
-        Stage(Regex("delivered|enjoy your", IGNORE), 4, "Delivered", "Done"),
-        Stage(Regex("arriv|nearby|almost there|outside|around the corner", IGNORE), 3, "Arriving", "Here"),
-        Stage(Regex("picked up|on (?:the|its|their) way|en route|heading (?:to|your)", IGNORE), 2, "On the way", "Coming"),
-        Stage(Regex("prepar|cooking|in the kitchen|being made", IGNORE), 1, "Preparing", "Cooking"),
+        Stage(Regex("delivered|enjoy your (?:order|meal|food)|has been dropped", IGNORE), 4, "Delivered", "Done"),
+        Stage(Regex("arriv|nearby|almost there|outside|around the corner|next stop|at your door|1 stop away", IGNORE), 3, "Arriving", "Here"),
+        Stage(Regex("picked up|on (?:the|its|their) way|en route|heading (?:to|your)|out for delivery|dispatched|stops? away|driver is on", IGNORE), 2, "On the way", "Coming"),
+        Stage(Regex("prepar|cooking|in the kitchen|being made|packing|being packed|picking your|shopper", IGNORE), 1, "Preparing", "Packing"),
         Stage(Regex("placed|confirmed|received|accepted", IGNORE), 0, "Order confirmed", "Placed"),
     )
     private val RIDE_STAGES = listOf(
@@ -295,17 +302,23 @@ object RideshareDeliveryParser : NotificationParser {
         val n = sbn.notification
         val t = NotifText(sbn)
         val ride = pkg in RIDE
-        val food = pkg in FOOD
+        val sa = pkg in SA
+        val food = pkg in FOOD || sa
         val progress = n.progressFraction()
         val generic = !ride && !food && sbn.isOngoingish && progress != null && GENERIC.containsMatchIn(t.all)
         if (!ride && !food && !generic) return null
+        if (PROMO.containsMatchIn(t.all) && !sbn.isOngoingish) return null
         // Ignore promos from known apps: needs to be ongoing, have progress, or mention an ETA.
-        if (!generic && !sbn.isOngoingish && progress == null && ETA.find(t.all) == null) return null
+        // South African apps only push plain updates, so a recognised order stage is enough there.
+        val saStage = if (sa) FOOD_STAGES.firstOrNull { it.pattern.containsMatchIn(t.all) } else null
+        if (!generic && !sbn.isOngoingish && progress == null && ETA.find(t.all) == null && saStage == null) return null
 
-        val isFood = food || (generic && FOOD_WORDS.containsMatchIn(t.all))
+        // Bolt rides and Bolt Food share one app.
+        val isFood = food || (generic && FOOD_WORDS.containsMatchIn(t.all)) || (ride && BOLT_FOOD.containsMatchIn(t.all))
         val stages = if (isFood) FOOD_STAGES else RIDE_STAGES
         val stage = stages.firstOrNull { it.pattern.containsMatchIn(t.all) }
         val eta = ETA.find(t.all)?.groupValues?.get(1)?.toIntOrNull()
+        val stops = STOPS.find(t.all)?.groupValues?.get(1)?.toIntOrNull()
         val stepCount = if (isFood) 4 else 3
         val fraction = progress ?: stage?.let { it.index / stepCount.toFloat() }
         val plate = if (!isFood) PLATE.findAll(t.all).map { it.value.trim() }.firstOrNull { looksLikePlate(it) } else null
@@ -313,12 +326,13 @@ object RideshareDeliveryParser : NotificationParser {
 
         val urgent = if (isFood) stage?.index == 3 else (stage?.index == 2 || (eta != null && eta <= 1))
         return LiveActivity(
-            id = "trip:${sbn.key}",
+            // SA apps post a new notification per step: one id per app so the steps replace each other.
+            id = if (sa) "trip:$pkg" else "trip:${sbn.key}",
             kind = if (isFood) ActivityKind.DELIVERY else ActivityKind.RIDESHARE,
             glyph = if (isFood) Glyph.BAG else Glyph.CAR,
             title = stage?.label ?: t.title.ifBlank { if (isFood) "Your order" else "Your ride" },
             subtitle = listOfNotNull(car, plate).joinToString(" · ").ifBlank { t.body.ifBlank { t.title } },
-            compactTrailing = eta?.let { "$it min" } ?: stage?.short.orEmpty(),
+            compactTrailing = eta?.let { "$it min" } ?: stops?.let { if (it == 1) "Next" else "$it stops" } ?: stage?.short.orEmpty(),
             progress = fraction,
             segments = stepCount,
             accent = if (isFood) ORANGE else GREEN,
@@ -329,6 +343,9 @@ object RideshareDeliveryParser : NotificationParser {
             sourcePackage = pkg,
             contentIntent = n.contentIntent,
             announceKey = stage?.label,
+            autoDismissAtElapsed = if (sa && !sbn.isOngoingish) {
+                android.os.SystemClock.elapsedRealtime() + if (stage?.index == 4) 120_000L else 75 * 60_000L
+            } else null,
         )
     }
 

@@ -52,6 +52,12 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+
+private const val RATE_HIGH = -4f      // View.REQUESTED_FRAME_RATE_CATEGORY_HIGH (120 Hz)
+private const val RATE_NORMAL = -3f    // …_NORMAL (60 Hz)
+private const val RATE_LOW = -2f       // …_LOW (30 Hz or less)
+private const val RATE_IDLE = -1f      // …_NO_PREFERENCE: lets the LTPO panel fall to 1 Hz
+
 /**
  * The island. One View, one AGSL pass for the glass, Canvas for content.
  *
@@ -119,11 +125,13 @@ class IslandView(
     private val secondTick = object : Runnable {
         override fun run() {
             orchestrator.tick()
-            if (hasTimeBasedContent()) retarget()
+            // Clocks tick every second; otherwise re-fit to the status bar every 2 s (icons come and go).
+            if (hasTimeBasedContent() || (++roomTick % 2 == 0 && (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT))) retarget()
             postDelayed(this, 1_000L)
         }
     }
 
+    private var roomTick = 0
     private var frameScheduled = false
     private var lowRatePending = false
     private var lastFrameNanos = 0L
@@ -170,6 +178,7 @@ class IslandView(
     private var scrubFraction = -1f
     private var stretchCrossed = false
     private var peeking = false
+    private var peekDrag = false
     private var docked = false
     private var lastFullscreen = false
     private var dragging = false
@@ -451,16 +460,18 @@ class IslandView(
         motion.deck.target = if (state.mode == Mode.DECK) 1f else 0f
         if (state.mode == Mode.SPLIT) {
             // Slightly smaller bubble, tucked closer, so it stays clear of the status-bar icons.
-            motion.bubbleRadius.target = compactH * 0.43f
-            motion.bubbleOffset.target = motion.width.target / 2f + dp(6f) + compactH * 0.43f
+            val gapB = if (bubbleK < 1f) dp(4f) else dp(6f)
+            motion.bubbleRadius.target = compactH * 0.43f * bubbleK
+            motion.bubbleOffset.target = -(motion.width.target / 2f + gapB + compactH * 0.43f * bubbleK)   // left side
         } else {
             motion.bubbleRadius.target = 0f
             motion.bubbleOffset.target = 0f
         }
         // Trio: the third activity gets its own bubble on the left.
         if (state.mode == Mode.SPLIT && state.queue.isNotEmpty()) {
-            motion.bubble2Radius.target = compactH * 0.43f
-            motion.bubble2Offset.target = -(motion.width.target / 2f + dp(6f) + compactH * 0.43f)
+            val gapB2 = if (bubbleK < 1f) dp(4f) else dp(6f)
+            motion.bubble2Radius.target = compactH * 0.43f * bubbleK
+            motion.bubble2Offset.target = motion.width.target / 2f + gapB2 + compactH * 0.43f * bubbleK      // right side
         } else {
             motion.bubble2Radius.target = 0f
             motion.bubble2Offset.target = 0f
@@ -481,11 +492,21 @@ class IslandView(
         val trio = state.queue.isNotEmpty()
         val duo = state.secondary != null
         // One activity: the pill may grow so its text is never cut. More: everyone slims down.
-        val maxW = geometry.screenWidth * when {
-            trio -> 0.28f
-            duo -> 0.34f
-            else -> 0.56f
+        // Use the room the status bar actually leaves free (clock, live icons, font, zoom),
+        // keeping the bubbles clear of it too.
+        statusRoom.refresh(geometry.screenWidth, if (previewMode) geometry.screenWidth / 2f else geometry.cameraCenterX)
+        val lr = statusRoom.leftRoom
+        val rr = statusRoom.rightRoom
+        // The first bubble sits on the left, by the clock, where there's more room; a third
+        // activity's bubble goes on the right, by the status icons.
+        fun cap(room: Float): Float = 2f * when {
+            trio -> min(lr, rr) - room
+            duo -> min(rr, lr - room)
+            else -> min(lr, rr)
         }
+        var bubbleRoom = if (duo || trio) dp(6f) + compactH * 0.86f else 0f
+        var maxW = cap(bubbleRoom)
+        bubbleK = 1f
         val minW = compactH * 2.6f
         if (a == null) return minW
         val icon = compactH * 0.62f
@@ -494,27 +515,59 @@ class IslandView(
             a.compactLeading.isNotBlank() -> compactPaint.measureText(a.compactLeading)
             else -> icon
         }
-        val trailingText = trailingFor(a, SystemClock.elapsedRealtime())
+        val trailingText = trailingFor(a, SystemClock.elapsedRealtime()).let {
+            // With bubbles beside it, size for the short form so the pill stays slim but readable.
+            if (duo || trio) shortTrailing(a, SystemClock.elapsedRealtime(), it) else it
+        }
         var trailing = when {
             a.equalizer && trailingText.isBlank() -> dp(21f)
             trailingText.isNotBlank() -> compactPaint.measureText(trailingText)
             else -> icon
         }
         // Reserve room for the widest value this activity can show, so digits never get clipped.
-        if (a.kind == ActivityKind.DOWNLOAD) trailing = max(trailing, compactPaint.measureText("100%"))
-        if ((a.countdownEndElapsed != null || a.chronometerStartWall != null) && !duo && !trio) {
+        if (a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.CHARGING) trailing = max(trailing, compactPaint.measureText("100%"))
+        if (a.countdownEndElapsed != null || a.chronometerStartWall != null) {
             trailing = max(trailing, compactPaint.measureText(if (trailingText.length > 5) "0:00:00" else "00:00"))
         }
-        val gap = max(camD, dp(16f))
+        // Same spacing the drawing uses (lens + 5 dp each side, 12 dp from the ends), so what we
+        // size for is exactly what fits.
+        val gap = max(camD + dp(if (duo || trio) 6f else 10f), dp(16f))
         val scene = (a.kind == ActivityKind.SYSTEM_EVENT && a.variant.isNotEmpty()) || a.kind == ActivityKind.CHARGING ||
             a.kind == ActivityKind.ALARM || a.kind == ActivityKind.CAST ||
             a.kind == ActivityKind.WORKOUT || a.kind == ActivityKind.POWERSHARE ||
             a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.PAYMENT
         val sharing = duo || trio                       // a bubble next to it: keep the pill tight
         val wing = if (scene) max(max(leading, trailing), dp(if (sharing) 30f else 40f)) else max(leading, trailing)
-        val w = gap + 2f * (wing + dp(if (sharing) 15f else 22f))
-        // Width setting scales the shape but never squeezes the content below what it needs.
-        return (w * config.widthScale.coerceAtLeast(1f)).coerceIn(minW, max(minW, maxW * config.widthScale.coerceAtLeast(1f)))
+        val need = gap + 2f * (wing + dp(if (sharing) 10f else 22f))
+        // Tight (many status icons)? Slim the bubbles a little and tuck them closer before the
+        // pill's own content has to shrink. Never past the status icons.
+        if (sharing && need > maxW) {
+            val k = (1f - (need - maxW) / 2f / (compactH * 0.86f)).coerceIn(0.8f, 1f)
+            bubbleK = k
+            bubbleRoom = dp(4f) + compactH * 0.86f * k
+            maxW = cap(bubbleRoom)
+        }
+        val scale = config.widthScale.coerceAtLeast(1f)
+        // With bubbles beside it the group spreads into the free room, like iOS; alone it's as
+        // wide as its content needs.
+        val w = if (sharing) maxW else min(need * scale, maxW)
+        return w.coerceIn(minW, max(minW, maxW))
+    }
+
+    private val statusRoom = StatusRoom(context)
+    /** Bubble size factor for tight status bars (1 = normal, down to 0.8). */
+    private var bubbleK = 1f
+
+    /** One line of layout numbers for the hidden diagnostics screen. */
+    fun debugLayout(): String {
+        val g = geometry
+        val p = state.primary
+        val ch = compactHeight()
+        return "Layout: mode=${state.mode} screenW=${g.screenWidth.roundToInt()} density=${context.resources.displayMetrics.density} " +
+            "font=${context.resources.configuration.fontScale} compactH=${ch.roundToInt()} cam=${(g.cameraRadius * 2f).roundToInt()} " +
+            "freeHalf=${statusRoom.freeHalf(g.screenWidth, g.cameraCenterX).roundToInt()} leftRoom=${statusRoom.leftRoom.roundToInt()} rightRoom=${statusRoom.rightRoom.roundToInt()} ${statusRoom.lastInfo} needW=${compactWidth(p, ch, g.cameraRadius * 2f).roundToInt()} " +
+            "w=${motion.width.target.roundToInt()} scale=${config.widthScale} primary=${p?.kind} '${p?.let { trailingFor(it, SystemClock.elapsedRealtime()) }}' " +
+            "duo=${state.secondary?.kind} trio=${state.queue.firstOrNull()?.kind}"
     }
 
     private fun hasBar(a: LiveActivity): Boolean =
@@ -577,8 +630,8 @@ class IslandView(
         val pad = dp(6f)
         val halfW = maxOf(
             motion.width.target / 2f,
-            motion.bubbleOffset.target + motion.bubbleRadius.target,
-            -motion.bubble2Offset.target + motion.bubble2Radius.target,
+            abs(motion.bubbleOffset.target) + motion.bubbleRadius.target,
+            abs(motion.bubble2Offset.target) + motion.bubble2Radius.target,
         ) + pad
         val l = (cx - halfW - (if (state.tucked > 0) dp(18f) else 0f)).roundToInt()
         val t = (pillTop() - dp(4f)).roundToInt().coerceAtLeast(0)
@@ -605,6 +658,7 @@ class IslandView(
         removeCallbacks(lowRateTick)
         lowRatePending = false
         frameScheduled = true
+        hintRate(RATE_HIGH)
         Choreographer.getInstance().postFrameCallback(this)
     }
 
@@ -612,6 +666,7 @@ class IslandView(
         if (sleeping) return
         if (lowRatePending || frameScheduled || !isAttachedToWindow) return
         lowRatePending = true
+        hintRate(if (delayMs <= 20L) RATE_NORMAL else RATE_LOW)
         postDelayed(lowRateTick, delayMs)
     }
 
@@ -628,8 +683,9 @@ class IslandView(
         invalidate()
         when {
             needsFullRate() -> scheduleFrame()
-            // Live content: 60 fps, or 30 fps when battery saver is on.
-            contentAnimating() -> scheduleLowRate(if (powerSave) 33L else 16L)
+            // Live content gets only the rate it needs: beat-synced waves 60 fps, progress and
+            // scenes 30 fps, the breathing battery 15 fps. Ticking clocks are redrawn once a second.
+            contentAnimating() -> scheduleLowRate(contentDelayMs().let { if (powerSave) max(it, 33L) else it })
             idle && config.idleBreathing -> {
                 motion.settle()
                 scheduleLowRate(66L)              // slow 15 fps breathing, nearly free
@@ -639,7 +695,7 @@ class IslandView(
     }
 
     private fun needsFullRate(): Boolean =
-        !motion.atRest || !shackle.isAtRest || previewMode || scrubFraction >= 0f ||
+        !motion.atRest || !shackle.isAtRest || previewMode || scrubFraction >= 0f || hoverSeekF >= 0f ||
             SystemClock.uptimeMillis() - shakeStart < 900L ||
             SystemClock.uptimeMillis() < mediaAnimUntil ||
             SystemClock.uptimeMillis() - privacyChangedAt < 700L ||
@@ -652,6 +708,7 @@ class IslandView(
         if (state.mode == Mode.DORMANT || docked) return false
         val focus = if (state.mode == Mode.EXPANDED) state.expanded ?: state.primary else state.primary
         if (focus?.equalizer == true) return true
+        if (SystemClock.uptimeMillis() < marqueeLiveUntil) return true      // scrolling long text
         if (focus?.kind == ActivityKind.CHARGING) return true      // living battery, ~30 fps
         if (focus?.kind == ActivityKind.DOWNLOAD) return true      // gliding progress bar
         if (focus?.kind == ActivityKind.PAYMENT) return true
@@ -664,7 +721,30 @@ class IslandView(
     private fun hasTimeBasedContent(): Boolean =
         state.stack.any { it.countdownEndElapsed != null || it.chronometerStartWall != null || it.seek != null }
 
+    private fun contentDelayMs(): Long {
+        val focus = if (state.mode == Mode.EXPANDED) state.expanded ?: state.primary else state.primary
+        return when {
+            focus?.equalizer == true -> 16L
+            SystemClock.uptimeMillis() < marqueeLiveUntil -> 16L        // smooth sideways glide
+            state.urgentIds.isNotEmpty() -> 16L
+            focus?.kind == ActivityKind.CHARGING -> 66L
+            else -> 33L
+        }
+    }
+
+    /**
+     * LTPO pacing (Android 15+): ask the panel for 120 Hz only while something springs or is
+     * dragged, a low rate for slow live content, and nothing once still, so it can drop to 1 Hz.
+     */
+    private var rateHint = Float.NaN
+    private fun hintRate(cat: Float) {
+        if (android.os.Build.VERSION.SDK_INT < 35 || cat == rateHint) return
+        rateHint = cat
+        runCatching { setRequestedFrameRate(cat) }
+    }
+
     private fun onSettled() {
+        hintRate(RATE_IDLE)
         lastFrameNanos = 0L
         motion.settle()
         updateTouchBounds()
@@ -748,7 +828,7 @@ class IslandView(
         frame.colorB = glowB
         val margin = dp(12f)
         frame.drawL = minOf(cx - w / 2f, bubbleCx - bubbleDrawnR, bubble2Cx - bubble2DrawnR) - margin
-        frame.drawR = max(cx + w / 2f, bubbleCx + bubbleDrawnR) + margin
+        frame.drawR = maxOf(cx + w / 2f, bubbleCx + bubbleDrawnR, bubble2Cx + bubble2DrawnR) + margin
         frame.drawT = max(0f, top - margin)
         frame.drawB = top + h + margin
         material.draw(canvas, frame)
@@ -801,7 +881,7 @@ class IslandView(
         tuckShown += (target - tuckShown) * 0.25f
         if (abs(tuckShown - target) < 0.01f) tuckShown = target
         if (tuckShown <= 0.01f) return
-        val leftEdge = minOf(cx - w / 2f, if (bubble2DrawnR > 1f) bubble2Cx - bubble2DrawnR else cx)
+        val leftEdge = minOf(cx - w / 2f, if (bubbleDrawnR > 1f) bubbleCx - bubbleDrawnR else cx, if (bubble2DrawnR > 1f) bubble2Cx - bubble2DrawnR else cx)
         fillPaint.shader = null
         fillPaint.color = Color.WHITE
         fillPaint.alpha = (tuckShown * 200).roundToInt()
@@ -816,7 +896,7 @@ class IslandView(
         privacyShown += (target - privacyShown) * 0.25f
         if (abs(privacyShown - target) < 0.01f) privacyShown = target
         if (privacyShown <= 0.01f) return
-        val right = maxOf(cx + w / 2f, if (bubbleDrawnR > 1f) bubbleCx + bubbleDrawnR else 0f)
+        val right = maxOf(cx + w / 2f, if (bubbleDrawnR > 1f) bubbleCx + bubbleDrawnR else 0f, if (bubble2DrawnR > 1f) bubble2Cx + bubble2DrawnR else 0f)
         val x = right + dp(9f)
         val y = geometry.compactCenterY
         fillPaint.shader = null
@@ -838,10 +918,13 @@ class IslandView(
     }
 
     private fun drawCompactInner(c: Canvas, a: LiveActivity, cx: Float, cy: Float, w: Float, compactH: Float, alpha: Float, now: Long) {
-        val camGap = geometry.cameraRadius + dp(5f)       // hug the lens, never under it
-        val wingW = w / 2f - camGap - dp(12f)
-        val leftX = cx - w / 2f + dp(12f)
-        val rightX = cx + w / 2f - dp(12f)
+        // With bubbles beside it the pill is slim: content hugs the lens and the ends a bit closer.
+        val tight = state.secondary != null
+        val camGap = geometry.cameraRadius + dp(if (tight) 3f else 5f)       // hug the lens, never under it
+        val edge = dp(if (tight) 9f else 12f)
+        val wingW = w / 2f - camGap - edge
+        val leftX = cx - w / 2f + edge
+        val rightX = cx + w / 2f - edge
         val urgent = a.id in state.urgentIds
         val accent = accentOf(a, urgent)
         // Content keeps its natural size whatever pill size / width the user picks.
@@ -917,7 +1000,7 @@ class IslandView(
                 compactPaint.color = Color.WHITE
                 compactPaint.alpha = a255
                 val tx = leftX + ic + dp(5f)
-                shrinkFit(a.compactLeading, compactPaint, wingW - ic - dp(5f)) { c.drawText(it, tx, cy + textCenter(compactPaint), compactPaint) }
+                marquee(c, a.compactLeading, compactPaint, tx, cy + textCenter(compactPaint), wingW - ic - dp(5f))
             }
         } else if (a.countdownEndElapsed != null) {
             // iOS timer: a ring that drains around the icon as time runs out.
@@ -941,12 +1024,15 @@ class IslandView(
         } else if (a.compactLeading.isNotBlank()) {
             compactPaint.color = Color.WHITE
             compactPaint.alpha = a255
-            shrinkFit(a.compactLeading, compactPaint, wingW) { c.drawText(it, leftX, cy + textCenter(compactPaint), compactPaint) }
+            marquee(c, a.compactLeading, compactPaint, leftX, cy + textCenter(compactPaint), wingW)
         } else {
             drawIconOrArt(c, a, leftX + icon / 2f, cy, icon, accent, alpha, round = true)
         }
 
-        val trailing = trailingFor(a, now)
+        val fullTrailing = trailingFor(a, now)
+        // Too wide for the pill even at 85 %? Switch to the short form ("1:23") instead of "…".
+        val trailing = if (fullTrailing.isNotBlank() && compactPaint.measureText(fullTrailing) * 0.66f > wingW)
+            shortTrailing(a, now, fullTrailing) else fullTrailing
         when {
             a.equalizer && trailing.isBlank() ->
                 // iOS: the compact waveform takes the album artwork's colour.
@@ -977,7 +1063,7 @@ class IslandView(
         drawIconOrArt(c, a, leftX + ic / 2f, cy - lift, ic, Color.WHITE, alpha, round = false)
         val rc = rightX - ic / 2f
         when {
-            done -> scenes.doneTick(c, rc, cy - lift, ic * 0.95f, doneT, alpha, 0xFF4CD964.toInt())
+            done -> scenes.doneTick(c, rc, cy - lift, ic * 0.95f, doneT, alpha, Color.WHITE)
             a.progress == null -> scenes.spinner(c, rc, cy - lift, ic * 0.78f, t, alpha)
             else -> {
                 compactPaint.color = Color.WHITE
@@ -1072,10 +1158,10 @@ class IslandView(
         val maxT = right - tx - trailingW - dp(12f)
         titlePaint.color = Color.WHITE
         titlePaint.alpha = a255
-        shrinkFit(a.title, titlePaint, maxT) { c.drawText(it, tx, y + art / 2f - dp(3f), titlePaint) }
+        marquee(c, a.title, titlePaint, tx, y + art / 2f - dp(3f), maxT)
         if (a.subtitle.isNotBlank()) {
             subPaint.alpha = (alpha * 0x8C).roundToInt()
-            shrinkFit(a.subtitle, subPaint, maxT) { c.drawText(it, tx, y + art / 2f + dp(17f), subPaint) }
+            marquee(c, a.subtitle, subPaint, tx, y + art / 2f + dp(17f), maxT)
         }
         y += art
 
@@ -1263,6 +1349,24 @@ class IslandView(
                 val rem = "-" + formatTime(seek.durationMs - pos, false)
                 c.drawText(rem, right - smallPaint.measureText(rem), y + dp(19f), smallPaint)
                 if (alpha > 0.6f) hits += SeekHit(RectF(left, y - dp(14f), right, y + dp(16f)), seek)
+                // Stylus hovering over the bar: a ghost marker and a floating time label.
+                if (hoverSeekF >= 0f && hoverSeek === seek && !scrubbing) {
+                    val hx = left + (right - left) * hoverSeekF
+                    fillPaint.color = Color.WHITE
+                    fillPaint.alpha = (al * 255).roundToInt()
+                    c.drawCircle(hx, y, dp(4.5f), fillPaint)
+                    val label = formatTime((hoverSeekF * seek.durationMs).toLong(), false)
+                    smallPaint.alpha = 255
+                    val tw = smallPaint.measureText(label) + dp(16f)
+                    val lx = (hx - tw / 2f).coerceIn(left - dp(4f), right - tw + dp(4f))
+                    val ly = y - dp(34f)
+                    fillPaint.color = 0xF2303033.toInt()
+                    fillPaint.alpha = (al * 242).roundToInt()
+                    c.drawRoundRect(lx, ly, lx + tw, ly + dp(22f), dp(11f), dp(11f), fillPaint)
+                    smallPaint.color = Color.WHITE
+                    smallPaint.alpha = (al * 255).roundToInt()
+                    c.drawText(label, lx + dp(8f), ly + dp(11f) + textCenter(smallPaint), smallPaint)
+                }
                 y += dp(22f)
             }
             c.restoreToCount(sv)
@@ -1414,14 +1518,14 @@ class IslandView(
             drawRolling(c, "e:" + a.id, pct, right, y + art / 2f + textCenter(bigPaint), bigPaint)
         } else if (done) {
             val t = doneAt[a.id]?.let { (SystemClock.uptimeMillis() - it) / 1000f } ?: 1f
-            scenes.doneTick(c, right - dp(16f), y + art / 2f, dp(30f), t, alpha, 0xFF4CD964.toInt())
+            scenes.doneTick(c, right - dp(16f), y + art / 2f, dp(30f), t, alpha, Color.WHITE)
             pctW = dp(32f)
         }
         val tx = left + art + dp(14f)
         val maxT = right - tx - pctW - dp(12f)
         titlePaint.color = Color.WHITE
         titlePaint.alpha = a255
-        shrinkFit(a.title, titlePaint, maxT) { c.drawText(it, tx, y + art / 2f - dp(3f), titlePaint) }
+        marquee(c, a.title, titlePaint, tx, y + art / 2f - dp(3f), maxT)
         subPaint.alpha = (alpha * 0x8C).roundToInt()
         val verb = a.subtitle.substringBefore(" · ")
         c.drawText(fit(verb, subPaint, maxT), tx, y + art / 2f + dp(17f), subPaint)
@@ -1451,7 +1555,7 @@ class IslandView(
             c.restoreToCount(sv)
         } else {
             val fr = left + (right - left) * shown.coerceIn(0f, 1f)
-            fillPaint.color = if (done) 0xFF4CD964.toInt() else Color.WHITE
+            fillPaint.color = if (done) Color.WHITE else Color.WHITE
             fillPaint.alpha = a255
             if (fr - left > h) c.drawRoundRect(left, y - h / 2f, fr, y + h / 2f, h / 2f, h / 2f, fillPaint)
             if (!done && fr - left > dp(20f)) {
@@ -1551,7 +1655,7 @@ class IslandView(
                 c.drawArc(x + size * 0.1f - rr, y - rr, x + size * 0.1f + rr, y + rr, -35f, 70f, false, strokePaint)
             }
         }
-        if (cardOut > 0f) scenes.doneTick(c, x, y, size * 0.95f, t - 1.1f, alpha, 0xFF4CD964.toInt())
+        if (cardOut > 0f) scenes.doneTick(c, x, y, size * 0.95f, t - 1.1f, alpha, Color.WHITE)
     }
 
     
@@ -1562,36 +1666,32 @@ class IslandView(
             return
         }
         val a255 = (alpha * 255).roundToInt()
-        val bodyL = left
-        val bodyT = y + dp(10f)
-        val bodyR = left + dp(96f)
-        val bodyB = bodyT + dp(46f)
-        val midY = (bodyT + bodyB) / 2f
+        val bodyL = left + dp(4f)
+        val bodyT = y + dp(19f)
+        val bodyR = bodyL + dp(64f)
+        val bodyB = bodyT + dp(30f)
 
         val level = (a.batteryLevel ?: 0f).coerceIn(0f, 1f)
         scenes.battery(c, bodyL, bodyT, bodyR - bodyL, bodyB - bodyT, level, alpha, ambientTime, charging = true,
             scheme = if (level <= 0.2f) IslandScenes.SCHEME_RED else IslandScenes.SCHEME_GREEN)
-        iconPaint.color = Color.WHITE
-        iconPaint.alpha = a255
-        GlyphPainter.draw(c, Glyph.BOLT, (bodyL + bodyR) / 2f, midY, dp(22f), iconPaint)
 
+        chargingText(c, a, level, bodyR + dp(18f), right, y, alpha)
+    }
+
+    /**
+     * Big % on top, then "Fast charging · Full in 38 min" on one line underneath, using the
+     * whole width beside the graphic. Too long? It glides sideways instead of being cut.
+     */
+    private fun chargingText(c: Canvas, a: LiveActivity, level: Float, colL: Float, right: Float, y: Float, alpha: Float) {
+        val a255 = (alpha * 255).roundToInt()
         val pct = "${(level * 100).roundToInt()}%"
         hugePaint.color = Color.WHITE
         hugePaint.alpha = a255
-        val pctX = bodyR + dp(20f)
-        c.drawText(pct, pctX, midY + textCenter(hugePaint), hugePaint)
-
-        val colL = pctX + hugePaint.measureText(pct) + dp(12f)
-        val maxW = right - colL
-        titlePaint.color = Color.WHITE
-        titlePaint.alpha = a255
-        val t = fit(a.title, titlePaint, maxW)
-        c.drawText(t, right - titlePaint.measureText(t), bodyT + dp(18f), titlePaint)
-        titlePaint.color = Color.WHITE
-        if (a.subtitle.isNotBlank()) {
+        c.drawText(pct, colL, y + dp(36f), hugePaint)
+        val line = listOf(a.title, a.subtitle).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+        if (line.isNotBlank()) {
             subPaint.alpha = (alpha * 0x99).roundToInt()
-            val s = fit(a.subtitle, subPaint, maxW)
-            c.drawText(s, right - subPaint.measureText(s), bodyT + dp(40f), subPaint)
+            marquee(c, line, subPaint, colL, y + dp(57f), right - colL)
         }
     }
 
@@ -1614,7 +1714,7 @@ class IslandView(
         strokePaint.color = Color.WHITE
         strokePaint.alpha = (alpha * 30).roundToInt()
         c.drawCircle(gx, gy, r, strokePaint)
-        strokePaint.color = if (level <= 0.2f) 0xFFFF6961.toInt() else 0xFF4CD964.toInt()
+        strokePaint.color = if (level <= 0.2f) 0xFFFF6961.toInt() else Color.WHITE
         strokePaint.alpha = a255
         c.drawArc(gx - r, gy - r, gx + r, gy + r, -90f, 360f * level, false, strokePaint)
         iconPaint.color = Color.WHITE
@@ -1622,22 +1722,7 @@ class IslandView(
         val pulse = 1f + 0.08f * sin(ambientTime * 4f)
         GlyphPainter.draw(c, Glyph.BOLT, gx, gy, dp(20f) * pulse, iconPaint)
 
-        val pct = "${(level * 100).roundToInt()}%"
-        hugePaint.color = Color.WHITE
-        hugePaint.alpha = a255
-        val pctX = gx + r + dp(22f)
-        c.drawText(pct, pctX, gy + textCenter(hugePaint), hugePaint)
-        val colL = pctX + hugePaint.measureText(pct) + dp(12f)
-        val maxW = right - colL
-        titlePaint.color = Color.WHITE
-        titlePaint.alpha = a255
-        val t = fit(a.title, titlePaint, maxW)
-        c.drawText(t, right - titlePaint.measureText(t), gy - dp(4f), titlePaint)
-        if (a.subtitle.isNotBlank()) {
-            subPaint.alpha = (alpha * 0x8C).roundToInt()
-            val st = fit(a.subtitle, subPaint, maxW)
-            c.drawText(st, right - subPaint.measureText(st), gy + dp(17f), subPaint)
-        }
+        chargingText(c, a, level, gx + r + dp(20f), right, y, alpha)
     }
 
     /** Stacked Liquid Glass Deck: every live activity, tap a row to make it the main pill. */
@@ -1795,9 +1880,34 @@ class IslandView(
         strokePaint.color = Color.WHITE
         strokePaint.alpha = (alpha * 50).roundToInt()
         c.drawCircle(cx, cy, radius, strokePaint)
-        strokePaint.color = color
+        val sweep = 360f * fraction.coerceIn(0f, 1f)
+        val col = progressColor(color)
+        glowPaint.style = Paint.Style.STROKE
+        glowPaint.strokeCap = Paint.Cap.ROUND
+        glowPaint.strokeWidth = dp(3.5f)
+        glowPaint.color = col
+        glowPaint.alpha = (alpha * 130).roundToInt()
+        c.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, sweep, false, glowPaint)
+        strokePaint.color = col
         strokePaint.alpha = (alpha * 255).roundToInt()
-        c.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, 360f * fraction.coerceIn(0f, 1f), false, strokePaint)
+        c.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, sweep, false, strokePaint)
+    }
+
+    /** Progress is always light: white glass with a soft glow. Only red (low battery, recording) stays. */
+    private fun progressColor(color: Int): Int {
+        val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
+        return if (r > 200 && g < 110 && b < 110) color else Color.WHITE
+    }
+
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(6f * context.resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+
+    private fun glowBar(c: Canvas, l: Float, t: Float, r: Float, h: Float, rad: Float, col: Int, alpha: Float) {
+        glowPaint.style = Paint.Style.FILL
+        glowPaint.color = col
+        glowPaint.alpha = (alpha * 120).roundToInt()
+        c.drawRoundRect(l, t, r, t + h, rad, rad, glowPaint)
     }
 
     private fun drawBar(c: Canvas, l: Float, t: Float, r: Float, h: Float, f: Float, segments: Int, color: Int, alpha: Float) {
@@ -1813,7 +1923,8 @@ class IslandView(
                 c.drawRoundRect(sl, t, sl + segW, t + h, rad, rad, fillPaint)
                 val segFill = (f * segments - i).coerceIn(0f, 1f)
                 if (segFill > 0f) {
-                    fillPaint.color = color
+                    glowBar(c, sl, t, sl + max(segW * segFill, h), h, rad, progressColor(color), alpha)
+                    fillPaint.color = progressColor(color)
                     fillPaint.alpha = (alpha * 255).roundToInt()
                     c.drawRoundRect(sl, t, sl + max(segW * segFill, h), t + h, rad, rad, fillPaint)
                 }
@@ -1822,9 +1933,11 @@ class IslandView(
             fillPaint.color = Color.WHITE
             fillPaint.alpha = (alpha * 45).roundToInt()
             c.drawRoundRect(l, t, r, t + h, rad, rad, fillPaint)
-            fillPaint.color = color
+            val end = l + max((r - l) * f, h)
+            glowBar(c, l, t, end, h, rad, progressColor(color), alpha)
+            fillPaint.color = progressColor(color)
             fillPaint.alpha = (alpha * 255).roundToInt()
-            c.drawRoundRect(l, t, l + max((r - l) * f, h), t + h, rad, rad, fillPaint)
+            c.drawRoundRect(l, t, end, t + h, rad, rad, fillPaint)
         }
     }
 
@@ -1833,7 +1946,7 @@ class IslandView(
         urgent -> 0xFFFF9F0A.toInt()                                  // only "about to happen" gets colour
         a.kind == ActivityKind.RECORDING -> 0xFFFF3B30.toInt()            // recording is always red
         a.kind == ActivityKind.CHARGING || (a.kind == ActivityKind.SYSTEM_EVENT && a.batteryLevel != null) ->
-            if ((a.batteryLevel ?: 1f) <= 0.2f) 0xFFFF453A.toInt() else 0xFF34C759.toInt()
+            if ((a.batteryLevel ?: 1f) <= 0.2f) 0xFFFF453A.toInt() else Color.WHITE
         !config.colorful -> Color.WHITE                                  // clean, premium monochrome
         a.accent != 0 -> a.accent
         else -> monetA
@@ -1848,6 +1961,18 @@ class IslandView(
         val total = a.countdownTotalMs
         if (end != null && total != null && total > 0L) return ((end - now).toFloat() / total).coerceIn(0f, 1f)
         return a.progress
+    }
+
+    /** Shorter version of a compact value for tight pills: "1h 23m" → "1:23", "23 min" → "23m". */
+    private fun shortTrailing(a: LiveActivity, now: Long, full: String): String {
+        val end = a.countdownEndElapsed
+        if (end != null && a.kind == ActivityKind.APPLIANCE) {
+            val mins = ((end - now).coerceAtLeast(0L) + 59_999L) / 60_000L
+            return if (mins >= 60) "${mins / 60}:${String.format(Locale.US, "%02d", mins % 60)}" else "${mins}m"
+        }
+        // Hours-long clocks ("4:12:33") drop their seconds when space is tight: "4h12m".
+        Regex("""^(\d{1,2}):(\d{2}):\d{2}$""").find(full)?.let { return "${it.groupValues[1]}h${it.groupValues[2]}m" }
+        return full.replace(" min", "m").replace("Almost done", "Soon")
     }
 
     private fun trailingFor(a: LiveActivity, now: Long): String {
@@ -1885,8 +2010,91 @@ class IslandView(
     private inline fun shrinkFit(text: String, paint: TextPaint, maxW: Float, draw: (String) -> Unit) {
         val old = paint.textSize
         val w = paint.measureText(text)
-        if (maxW > 0f && w > maxW) paint.textSize = max(old * maxW / w, old * 0.72f)
+        // Short values (times, %): shrink as far as needed, never cut to "…" or nothing.
+        // Clock-style values ("12:34", "1:23") may shrink further than words before anything is cut.
+        val clockLike = text.length <= 8 && text.any { it.isDigit() } && text.count { it.isLetter() } <= 2
+        if (maxW > 0f && w > maxW) paint.textSize = max(old * maxW / w, old * if (clockLike) 0.66f else 0.85f)
         draw(fit(text, paint, maxW))
+        paint.textSize = old
+    }
+
+    /**
+     * iOS-style overflow: shrink a little (to 84 %), then instead of an "…" the last few letters
+     * fade out softly at the edge, so long titles glide out of view instead of being chopped.
+     * For left-aligned text drawn at [x].
+     */
+    private inline fun fadeFit(text: String, paint: TextPaint, x: Float, maxW: Float, draw: (String) -> Unit) {
+        if (maxW <= 0f) return
+        val old = paint.textSize
+        var w = paint.measureText(text)
+        if (w > maxW) {
+            paint.textSize = max(old * maxW / w, old * 0.84f)
+            w = paint.measureText(text)
+        }
+        if (w <= maxW + 0.5f) {
+            draw(text)
+        } else {
+            val fade = min(dp(22f), maxW * 0.3f)
+            val solid = paint.color or 0xFF000000.toInt()
+            val a = paint.alpha
+            paint.shader = LinearGradient(x + maxW - fade, 0f, x + maxW, 0f, solid, solid and 0x00FFFFFF, Shader.TileMode.CLAMP)
+            paint.alpha = a
+            // Never let the hidden tail run on for ever: cut it just past the fade.
+            draw(fit(text, paint, maxW + fade).removeSuffix("…"))
+            paint.shader = null
+        }
+        paint.textSize = old
+    }
+
+    private val marqueeStart = HashMap<String, Long>()
+    private var marqueeLiveUntil = 0L
+
+    /**
+     * Long text, iOS style: shrink a touch (to 88 %); if it still doesn't fit, it waits a moment
+     * and then glides sideways so the whole text is seen, looping with soft faded edges.
+     */
+    private fun marquee(c: Canvas, text: String, paint: TextPaint, x: Float, y: Float, maxW: Float) {
+        if (maxW <= 0f || text.isEmpty()) return
+        val old = paint.textSize
+        var w = paint.measureText(text)
+        if (w > maxW) {
+            paint.textSize = max(old * maxW / w, old * 0.88f)
+            w = paint.measureText(text)
+        }
+        if (w <= maxW + 0.5f) {
+            c.drawText(text, x, y, paint)
+            paint.textSize = old
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val key = text
+        val start = marqueeStart.getOrPut(key) { if (marqueeStart.size > 24) marqueeStart.clear(); now }
+        val gap = dp(36f)
+        val loop = w + gap
+        val speed = dp(32f)                               // px per second: calm, readable
+        val pause = 1_800L
+        val scrollMs = (loop / speed * 1000f).toLong()
+        val t = (now - start) % (pause + scrollMs)
+        val offset = if (t < pause) 0f else (t - pause) / 1000f * speed
+        marqueeLiveUntil = now + 250L
+        val fade = min(dp(18f), maxW * 0.2f)
+        val solid = paint.color or 0xFF000000.toInt()
+        val clear = solid and 0x00FFFFFF
+        val leftFade = if (offset > 0f) fade / maxW else 0f
+        val a = paint.alpha
+        paint.shader = LinearGradient(
+            x, 0f, x + maxW, 0f,
+            intArrayOf(if (leftFade > 0f) clear else solid, solid, solid, clear),
+            floatArrayOf(0f, max(leftFade, 0.001f), 1f - fade / maxW, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        paint.alpha = a
+        c.save()
+        c.clipRect(x, y - paint.textSize * 1.4f, x + maxW, y + paint.textSize * 0.6f)
+        c.drawText(text, x - offset, y, paint)
+        if (offset > 0f) c.drawText(text, x - offset + loop, y, paint)
+        c.restore()
+        paint.shader = null
         paint.textSize = old
     }
 
@@ -2065,6 +2273,21 @@ class IslandView(
             -maxS * 0.5f * (1f - 1f / (-dy / (maxS * 1.6f) + 1f))
         }
         motion.stretch.drag(s)
+        // Peek: pull a pill down a little and it opens while you hold; let go and it snaps shut.
+        if (!peeking && dy > dp(16f) && (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT) &&
+            state.primary?.kind != ActivityKind.LOCK
+        ) {
+            peeking = true
+            peekDrag = true
+            haptics.tick()
+            orchestrator.expand(
+                when {
+                    downOnBubble -> state.secondary?.id
+                    downOnBubble2 -> state.queue.firstOrNull()?.id
+                    else -> null
+                },
+            )
+        }
         val crossed = dy > dp(44f)
         if (crossed != stretchCrossed) {
             stretchCrossed = crossed
@@ -2096,6 +2319,14 @@ class IslandView(
         }
         motion.stretch.target = 0f
         motion.stretch.addVelocity(vy * 0.12f)
+        if (peekDrag) {
+            // Pulled past the click (or flung): keep it open. Otherwise the peek ends.
+            peekDrag = false
+            peeking = false
+            if (!(dy > dp(44f) || vy > dp(1100f))) orchestrator.collapse()
+            scheduleFrame()
+            return
+        }
         val open = dy > dp(44f) || vy > dp(1100f)
         val close = dy < -dp(22f) || vy < -dp(900f)
         when {
@@ -2156,12 +2387,12 @@ class IslandView(
             invalidate()
             return
         }
-        if (downOnBubble && dx < -dp(20f)) {
+        if (downOnBubble && dx > dp(20f)) {             // left bubble swiped in toward the pill
             haptics.click()
             orchestrator.swapWithBubble()
             return
         }
-        if (downOnBubble2 && dx > dp(20f)) {
+        if (downOnBubble2 && dx < -dp(20f)) {           // right bubble swiped in
             haptics.click()
             state.queue.firstOrNull()?.let { orchestrator.promote(it.id) }
             return
@@ -2174,6 +2405,11 @@ class IslandView(
 
     override fun onGestureCancel() {
         dragging = false
+        if (peekDrag) {
+            peekDrag = false
+            peeking = false
+            orchestrator.collapse()
+        }
         motion.stretch.target = 0f
         scrubFraction = -1f
         downSeek = null
@@ -2182,27 +2418,92 @@ class IslandView(
 
     // ── S Pen Air View ─────────────────────────────────────────────────
     override fun onHoverEvent(event: MotionEvent): Boolean {
+        // Any stylus (S Pen, Moto Stylus, active pens…) — hover is a standard Android signal.
         if (event.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onHoverEvent(event)
-        val inside = isInsideMain(event.x, event.y) || isInsideBubble(event.x, event.y)
+        val x = event.x
+        val y = event.y
+        if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+            endHover()
+            return true
+        }
+        // 1 · Over the song bar: a time label follows the pen; tap to jump there.
+        val seekHit = hits.firstOrNull { it is SeekHit && it.rect.contains(x, y) } as? SeekHit
+        if (seekHit != null) {
+            val f = ((x - seekHit.rect.left) / seekHit.rect.width()).coerceIn(0f, 1f)
+            if (hoverSeekF < 0f) haptics.tick()
+            hoverSeekF = f
+            hoverSeek = seekHit.seek
+            removeCallbacks(peekRunnable)
+            scheduleFrame()
+            return true
+        } else if (hoverSeekF >= 0f) {
+            hoverSeekF = -1f
+            hoverSeek = null
+            scheduleFrame()
+        }
+        val inMain = isInsideMain(x, y)
+        val inB1 = !inMain && isInsideBubble(x, y)
+        val inB2 = !inMain && !inB1 && isInsideBubble2(x, y)
+        val onBubble = inB1 || inB2
+        // 2 · Over a bubble: after a beat it slides into the main pill for a look.
+        if (previewingBubble) {
+            if (!onBubble && !inMain) endHover()
+            else if (!onBubble) {
+                previewingBubble = false
+                orchestrator.endPreview()
+            }
+            return true
+        }
+        if (onBubble && state.mode == Mode.SPLIT) {
+            val id = if (inB1) state.secondary?.id else state.queue.firstOrNull()?.id
+            if (id != null && id != hoverBubbleId) {
+                hoverBubbleId = id
+                removeCallbacks(peekRunnable)
+                removeCallbacks(bubblePreview)
+                postDelayed(bubblePreview, 320L)
+            }
+        } else if (hoverBubbleId != null) {
+            hoverBubbleId = null
+            removeCallbacks(bubblePreview)
+        }
+        val inside = inMain || onBubble
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 if (inside && motion.lift.target < 1f) {
                     motion.lift.target = 1f                        // magnetic glass lift
                     haptics.tick()
-                    postDelayed(peekRunnable, 450L)                // hold to quick-peek
+                    if (inMain) postDelayed(peekRunnable, 450L)    // hold over the pill to quick-peek
                     scheduleFrame()
                 } else if (!inside && motion.lift.target > 0f) {
                     endHover()
                 }
             }
-            MotionEvent.ACTION_HOVER_EXIT -> endHover()
         }
         return true
+    }
+
+    private var hoverSeekF = -1f
+    private var hoverSeek: SeekInfo? = null
+    private var hoverBubbleId: String? = null
+    private var previewingBubble = false
+    private val bubblePreview = Runnable {
+        val id = hoverBubbleId ?: return@Runnable
+        haptics.tick()
+        previewingBubble = true
+        orchestrator.beginPreview(id)
     }
 
     private fun endHover() {
         motion.lift.target = 0f
         removeCallbacks(peekRunnable)
+        removeCallbacks(bubblePreview)
+        hoverBubbleId = null
+        hoverSeekF = -1f
+        hoverSeek = null
+        if (previewingBubble) {
+            previewingBubble = false
+            orchestrator.endPreview()
+        }
         if (peeking) {
             peeking = false
             orchestrator.collapse()

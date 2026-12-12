@@ -17,6 +17,7 @@ class IslandMotion {
     val lift = Spring(restDistance = 0.002f, restVelocity = 0.02f)    // S Pen hover lift
     val dock = Spring(initial = 1f, restDistance = 0.002f, restVelocity = 0.02f) // full-screen fade
 
+    private var baseStiffness = 320f
     private val all = listOf(width, height, radius, bubbleOffset, bubbleRadius, bubble2Offset, bubble2Radius, stretch, morph, deck, lift, dock, swap, press)
 
     private var openDamping = 0.8f
@@ -26,10 +27,21 @@ class IslandMotion {
      * (a touch quicker, critically damped).
      */
     fun direction(opening: Boolean) {
-        for (s in listOf(width, height, radius)) {
-            s.dampingRatio = if (opening) openDamping else maxOf(openDamping, 0.94f)
+        if (opening) {
+            // Open: it widens first, then drops down, with a soft spring-out.
+            width.stiffness = baseStiffness * 1.12f
+            height.stiffness = baseStiffness * 0.86f
+            radius.stiffness = baseStiffness * 0.86f
+            for (s in listOf(width, height, radius)) s.dampingRatio = openDamping
+        } else {
+            // Close: it folds up first, then slims in, a little quicker, no wobble.
+            height.stiffness = baseStiffness * 1.3f
+            radius.stiffness = baseStiffness * 1.3f
+            width.stiffness = baseStiffness * 1.0f
+            for (s in listOf(width, height, radius)) s.dampingRatio = 1f
         }
     }
+
 
     /** bounciness 0 = calm, critically damped; 1 = lively, visibly under-damped. */
     fun tune(bounciness: Float, speed: Float = 1f) {
@@ -72,6 +84,7 @@ class IslandMotion {
 
     private fun scale(k: Float) {
         for (s in all) s.stiffness *= k
+        baseStiffness = 320f * k
     }
 
     val atRest: Boolean get() = all.all { it.isAtRest }

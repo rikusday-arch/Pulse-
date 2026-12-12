@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.0.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5**
 
 Open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings. Pulse tells you in the app when an update is available.
 
@@ -25,14 +25,15 @@ Open the file on your phone and install it. You may need to allow "Install unkno
 | Music | Album art, a waveform that follows the beat, play/pause, skip, scrubber |
 | Calls | Incoming and active calls |
 | Timers, stopwatch & alarms | Live countdown with a draining ring; ringing alarms with Snooze / Dismiss |
-| Charging | Wired battery with a moving sheen, or wireless ripples, until unplugged |
+| Charging | A glowing bolt (wired) or a level ring (wireless); a slim white battery when opened |
 | Wireless PowerShare | Energy flowing out while you charge Buds, a watch or a phone |
-| Downloads & installs | App icon, live progress bar and %, a tick when done |
+| Downloads & installs | App icon, live glowing progress and %, a tick when done |
+| Quick Share & AirDrop | Sending or receiving files to Galaxy devices or iPhones, with live progress |
 | Workouts | A different animation for every sport (run, walk, bike, swim, hike, weights, yoga, rowing, elliptical…) |
 | Navigation | Turn arrow, distance to the turn, time left and arrival |
-| Rides & deliveries | Uber, Bolt, Uber Eats and more |
+| Rides & deliveries | Uber, Bolt, Uber Eats, Mr D, Checkers Sixty60, Pick n Pay asap!, Takealot and more |
 | Payments | Samsung Wallet, Google Wallet and banking apps |
-| Washer & appliances | Time remaining |
+| Washer & appliances | Time remaining, status (washing, rinsing, spinning…) and cycle |
 | Privacy | Green dot = camera in use, orange dot = microphone in use |
 | System | Airplane mode, silent / vibrate, Do Not Disturb, power saving, Bluetooth, Buds battery, internet lost, overheating, Smart View, lock & unlock |
 
@@ -41,7 +42,9 @@ Open the file on your phone and install it. You may need to allow "Install unkno
 - **Tap** an activity to open it. **Tap anywhere else** to close it again.
 - **Hold** an activity to open its app.
 - **Swipe up** on an activity to tuck it into the camera. Tap the camera to bring it back.
+- **Pull down a little** on an activity to peek at it; let go and it closes. Pull further to keep it open.
 - When two activities are showing, **swipe the bubble** to swap them.
+- **Stylus (S Pen and others):** hover over the island to lift it, over the song bar to see the time at that point, or over a bubble to preview it.
 
 ## Setup
 
@@ -64,6 +67,20 @@ Pulse works entirely on your phone: no accounts, no analytics, and nothing about
 - Some phone makers aggressively close background apps. Set Pulse's battery use to "Unrestricted".
 
 ## What's new
+
+**4.5**
+- Fits your status bar: the island and bubbles fill the free space and make room for silent, Do Not Disturb, hotspot and more
+- The first bubble now sits on the clock side, so the island can be bigger
+- Pull-down peek, and smoother opening and closing
+- Long titles scroll instead of being cut off; times never get squeezed out
+- All progress is now white with a soft glow
+- New charging look (wired and wireless)
+- Quick Share and AirDrop transfers
+- Washers and appliances show their status and cycle
+- South African deliveries: Mr D, Checkers Sixty60, Pick n Pay asap!, Takealot
+- S Pen: pen out / in moment, hover to scrub music, hover a bubble to preview (hover works with any stylus)
+- Battery-smart frame rate: 120 Hz while it moves, down to 1 Hz at rest
+- Fixed Spotify showing up after unlocking when nothing was playing
 
 **4.0.1**: This update contains bug fixes.
 

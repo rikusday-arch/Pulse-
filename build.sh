@@ -12,7 +12,7 @@ sed 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<ma
   "$ROOT/app/src/main/AndroidManifest.xml" > "$M"
 "$TC/aapt2" compile --dir "$ROOT/app/src/main/res" -o "$OUT/res.zip"
 "$TC/aapt2" link -I "$TC/pub35.jar" --manifest "$M" --min-sdk-version 33 --target-sdk-version 35 \
-  --version-code 32 --version-name 4.0.1 -o "$OUT/base.apk" "$OUT/res.zip"
+  --version-code 55 --version-name 4.5 -o "$OUT/base.apk" "$OUT/res.zip"
 "$TC/k19/kotlinc/bin/kotlinc" "$ROOT/app/src/main/java" -cp "$TC/pub35.jar" -jvm-target 1.8 \
   -Xlambdas=class -Xsam-conversions=class -Xstring-concat=inline -no-reflect -nowarn -d "$OUT/classes"
 # ── Safety gate: Android cannot run invokedynamic/LambdaMetafactory. Fail the build if our code

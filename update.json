@@ -1,6 +1,6 @@
 {
-  "versionCode": 32,
-  "versionName": "4.0.1",
-  "notes": "This update contains bug fixes.",
+  "versionCode": 55,
+  "versionName": "4.5",
+  "notes": "Pulse 4.5: the island now fits your status bar, pull-down peek, smoother motion, glowing white progress, a new charging look, Quick Share & AirDrop, washer status, SA deliveries, S Pen features and the Spotify fix.",
   "apk": "https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk"
 }

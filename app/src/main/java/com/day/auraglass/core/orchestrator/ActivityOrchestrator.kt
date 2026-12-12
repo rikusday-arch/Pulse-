@@ -142,6 +142,30 @@ class ActivityOrchestrator {
         recompute()
     }
 
+    private var savedLead: String? = null
+    private var previewing = false
+
+    /** S Pen hover over a bubble: show it in the main pill for a moment, without changing order. */
+    @Synchronized
+    fun beginPreview(id: String) {
+        if (!items.containsKey(id)) return
+        if (!previewing) {
+            savedLead = leadId
+            previewing = true
+        }
+        leadId = id
+        recompute()
+    }
+
+    /** Pen moved away: everything goes back exactly where it was. */
+    @Synchronized
+    fun endPreview() {
+        if (!previewing) return
+        previewing = false
+        leadId = savedLead?.takeIf { items.containsKey(it) }
+        recompute()
+    }
+
     /** Make [id] the main pill (deck row tap). */
     @Synchronized
     fun promote(id: String) {

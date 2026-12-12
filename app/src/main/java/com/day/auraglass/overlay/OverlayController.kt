@@ -42,6 +42,7 @@ class OverlayController(private val service: AccessibilityService) : IslandView.
     private val power = service.getSystemService(PowerManager::class.java)!!
     private val main = Handler(Looper.getMainLooper())
     private val density = service.resources.displayMetrics.density
+    fun debugLayout(): String = runCatching { view.debugLayout() }.getOrElse { "Layout: ${it.message}" }
     private val view = IslandView(service, LiveIsland.orchestrator, previewMode = false).also { it.host = this }
     private val touch = TouchLayer(service, view)
     val torch = Torch(service, LiveIsland.orchestrator)

@@ -266,6 +266,9 @@ object ApplianceParser : NotificationParser {
     )
     private val DEVICE = Regex("""washer|washing|dryer|drying|dishwasher|oven|air ?fryer|microwave|robot|vacuum|bespoke|laundry|cooktop|fridge|kettle|coffee|wasmasjien|droër|skottelgoed""", CASE)
     private val STAGE = Regex("""\b(wash(?:ing)?|rinse|rinsing|spin(?:ning)?|dry(?:ing)?|cool(?:ing)?|preheat(?:ing)?|cook(?:ing)?|baking|clean(?:ing)?|steam(?:ing)?|soak(?:ing)?|delay(?:ed)? start)\b""", CASE)
+    /** Programme / cycle names (Samsung, LG, Bosch wording + Afrikaans). */
+    private val CYCLE = Regex("""\b(cotton|eco ?40-60|eco|quick ?wash|super ?speed|quick|synthetics?|mixed(?: load)?|wool|delicates?|bedding|towels?|baby ?care|denim|shirts?|sportswear|outdoor|intensive|daily ?wash|drum clean|air ?wash|bubble soak|rinse ?\+ ?spin|spin only|hygiene steam|steam|allergy care|auto|normal|heavy|express|katoen|wol|sinteties)\b""", CASE)
+    private val STATUS = Regex("""\b(pre-?wash(?:ing)?|wash(?:ing)?|rinse|rinsing|spin(?:ning)?|dry(?:ing)?|cool(?:ing)?(?: down)?|anti-?crease|preheat(?:ing)?|cook(?:ing)?|baking|clean(?:ing)?|soak(?:ing)?|weighing|heating|paused|delay(?:ed)? start|finished|almost done|ready|was|spoel|draai|droog)\b""", CASE)
     private val LEFTWORD = """(?=\s*(?:left|remaining|to go|rem|oor))"""
     private val HMS = Regex("""\b(\d{1,2}):(\d{2}):(\d{2})\b$LEFTWORD""", CASE)
     private val CLOCK = Regex("""\b(\d{1,2}):(\d{2})\b$LEFTWORD""", CASE)
@@ -316,11 +319,21 @@ object ApplianceParser : NotificationParser {
         if (known && end == null && !done && !DEVICE.containsMatchIn(all)) return null
 
         // "Washer - Kitchen" → device "Washer", room "Kitchen".
-        val named = (listOf(t.text, t.title) + t.live).firstOrNull { DEVICE.containsMatchIn(it) && " - " in it }
+        // Status and programme often live only in the app's own card layouts: read every text.
+        val extra = if (known) runCatching { RemoteViewsReader.allTexts(context, sbn) }.getOrDefault(emptyList()) else emptyList()
+        val everything = (all + "  " + extra.joinToString("  "))
+        val named = (listOf(t.text, t.title) + t.live + extra).firstOrNull { DEVICE.containsMatchIn(it) && " - " in it }
         val device = named?.substringBefore(" - ")?.trim()
             ?: DEVICE.find(all)?.value?.replaceFirstChar { it.uppercase() } ?: appLabel(context, sbn.packageName)
         val room = named?.substringAfter(" - ", "")?.trim().orEmpty()
-        val stage = STAGE.find(all)?.value?.replaceFirstChar { it.uppercase() }
+        val stage = (STATUS.find(everything) ?: STAGE.find(everything))?.value?.let { s0 ->
+            when (s0.lowercase(Locale.US)) {
+                "wash", "was" -> "Washing"; "rinse", "spoel" -> "Rinsing"; "spin", "draai" -> "Spinning"
+                "dry", "droog" -> "Drying"; "cool" -> "Cooling"; "soak" -> "Soaking"; "prewash", "pre-wash" -> "Pre-wash"
+                else -> s0.replaceFirstChar { it.uppercase() }
+            }
+        }
+        val cycle = CYCLE.find(everything)?.value?.split(' ')?.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
         val progress = n.progressFraction() ?: SamsungLive.progress(sbn)
         val remaining = end?.let { (it - now).coerceAtLeast(0L) }
         val total = if (remaining != null && progress != null && progress < 0.99f) (remaining / (1f - progress)).toLong() else null
@@ -329,7 +342,7 @@ object ApplianceParser : NotificationParser {
             kind = ActivityKind.APPLIANCE,
             glyph = Glyph.WASHER,
             title = if (done) "$device finished" else device,
-            subtitle = listOf(room, stage.orEmpty(), if (done) "Done" else "").filter { it.isNotBlank() }.joinToString(" · ")
+            subtitle = listOf(stage.orEmpty(), cycle.orEmpty(), room, if (done) "Done" else "").filter { it.isNotBlank() }.distinct().joinToString(" · ")
                 .ifBlank { appLabel(context, sbn.packageName) },
             compactTrailing = if (done) "Done" else if (end == null) (stage ?: "Running") else "",
             countdownEndElapsed = if (done) null else end,
@@ -397,12 +410,20 @@ object DownloadParser : NotificationParser {
         "com.microsoft.emmx", "com.brave.browser", "com.opera.browser", "com.google.android.youtube",
         "com.spotify.music", "com.netflix.mediaclient", "com.samsung.android.scloud", "com.sec.android.easyMover",
         "com.google.android.apps.youtube.music", "com.dropbox.android", "com.microsoft.skydrive",
+        "com.samsung.android.app.sharelive", "com.samsung.android.allshare.service.fileshare",
     )
-    private val WORDS = Regex("""download|install|updat|upload|backing up|back ?up|restor|sync|copying|moving|transferr|saving|export|aflaai|installeer|opdateer|oplaai|rugsteun""", CASE)
+    private val WORDS = Regex("""download|install|updat|upload|backing up|back ?up|restor|sync|copying|moving|transferr|saving|export|sending|receiving|sharing|share|aflaai|installeer|opdateer|oplaai|rugsteun""", CASE)
     private val UP = Regex("""upload|backing up|back ?up|oplaai|rugsteun""", CASE)
+    private val SHARE_APPS = setOf(
+        "com.samsung.android.app.sharelive", "com.samsung.android.allshare.service.fileshare",
+        "com.samsung.android.privateshare", "com.samsung.android.mobileservice",
+    )
+    private val SHARE_WORDS = Regex("""quick share|nearby share|sending|receiving|transfer""", CASE)
+    private val SEND = Regex("""sending|sharing|stuur""", CASE)
+    private val RECEIVE = Regex("""receiving|ontvang""", CASE)
     private val INSTALL = Regex("""install|installeer""", CASE)
     private val UPDATE = Regex("""updat|opdateer""", CASE)
-    private val DONE = Regex("""complete|completed|downloaded|installed|finished|updated|uploaded|backed up|done|voltooi|klaar|afgelaai""", CASE)
+    private val DONE = Regex("""complete|completed|downloaded|installed|finished|updated|uploaded|backed up|sent|received|done|voltooi|klaar|afgelaai""", CASE)
     /** Small fixed-size LRU of app icons (128 px each), so memory stays flat over days. */
     private val icons = object : java.util.LinkedHashMap<String, android.graphics.Bitmap?>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, android.graphics.Bitmap?>?) = size > 24
@@ -419,7 +440,11 @@ object DownloadParser : NotificationParser {
         val known = pkg in APPS
         val max = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val indeterminate = n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
-        val hasBar = max > 0 || indeterminate
+        val live = SamsungLive.progress(sbn)
+        // Quick Share (incl. AirDrop-style sends) posts One UI live notifications: progress lives in extras,
+        // sometimes with no bar at all while it connects.
+        val share = pkg in SHARE_APPS || (pkg == "com.google.android.gms" && SHARE_WORDS.containsMatchIn(t.all))
+        val hasBar = max > 0 || indeterminate || live != null || (share && sbn.isOngoingish)
         val now = SystemClock.elapsedRealtime()
         if (!hasBar) {
             // "Download complete" / "Installed" right after a download from the same app.
@@ -432,7 +457,7 @@ object DownloadParser : NotificationParser {
         }
         if (!known && !WORDS.containsMatchIn(t.all)) return null
         active[pkg] = now
-        val fraction = n.progressFraction()
+        val fraction = n.progressFraction() ?: live
         return build(context, sbn, t, fraction, done = false)
     }
 
@@ -440,6 +465,8 @@ object DownloadParser : NotificationParser {
         val pkg = sbn.packageName
         val label = appLabel(context, pkg)
         val verb = when {
+            SEND.containsMatchIn(t.all) -> "Sending"
+            RECEIVE.containsMatchIn(t.all) -> "Receiving"
             UP.containsMatchIn(t.all) -> "Uploading"
             INSTALL.containsMatchIn(t.all) -> "Installing"
             UPDATE.containsMatchIn(t.all) -> "Updating"

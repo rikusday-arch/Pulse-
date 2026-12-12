@@ -8,6 +8,7 @@ import java.util.EnumMap
 /** Crisp vector glyphs on a 24×24 grid, drawn straight onto the island canvas. */
 enum class Glyph(val pathData: String?) {
     MUSIC("M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z"),
+    PEN("M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z"),
     PLAY("M8,5v14l11,-7z"),
     PAUSE("M6,19h4V5H6v14zM14,5v14h4V5h-4z"),
     NEXT("M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z"),
