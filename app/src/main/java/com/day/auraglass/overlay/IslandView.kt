@@ -417,7 +417,7 @@ class IslandView(
         val compactH = compactHeight()
         val camD = g.cameraRadius * 2f
         // S25 Ultra ≈ 411 dp wide → 387 dp card with an even 12 dp margin each side.
-        val expandedW = min(g.screenWidth - dp(24f), dp(440f))
+        val expandedW = min(g.screenWidth - dp(14f), dp(460f))     // 7 dp from each edge when opened
         val p = state.primary
         when (state.mode) {
             Mode.DORMANT -> when {
@@ -2012,7 +2012,8 @@ class IslandView(
         val w = paint.measureText(text)
         // Short values (times, %): shrink as far as needed, never cut to "…" or nothing.
         // Clock-style values ("12:34", "1:23") may shrink further than words before anything is cut.
-        val clockLike = text.length <= 8 && text.any { it.isDigit() } && text.count { it.isLetter() } <= 2
+        // Times and amounts ("12:34", "27 min", "1h 23m", "64%") count as clock-like.
+        val clockLike = text.length <= 8 && text.any { it.isDigit() } && text.count { it.isLetter() } <= 3
         if (maxW > 0f && w > maxW) paint.textSize = max(old * maxW / w, old * if (clockLike) 0.66f else 0.85f)
         draw(fit(text, paint, maxW))
         paint.textSize = old

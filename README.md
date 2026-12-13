@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5.1**
 
 ### What's new in 4.5
 
@@ -30,6 +30,8 @@ Pulse turns the area around your front camera into a living black island that sh
 - S Pen: pen out / in moment, hover to scrub music, hover a bubble to preview (hover works with any stylus)
 - Battery-smart frame rate: 120 Hz while it moves, down to 1 Hz at rest
 - Fixed Spotify showing up after unlocking when nothing was playing
+
+**4.5.1**: This update contains bug fixes.
 
 <sub>Earlier: 4.0.1 · bug fixes.</sub>
 

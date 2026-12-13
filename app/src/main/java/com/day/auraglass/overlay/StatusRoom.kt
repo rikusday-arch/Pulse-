@@ -44,6 +44,7 @@ class StatusRoom(private val context: Context) {
 
     private var lastHotspot = false
     private var lastIfaces = ""
+    private var lastFlags = ""
     var lastInfo = ""
         private set
 
@@ -81,12 +82,11 @@ class StatusRoom(private val context: Context) {
         val icons = 2 + runCatching { extraIcons() }.getOrDefault(0)
         // Samsung's battery-protection shield sits right after the battery number.
         val shield = runCatching { Settings.Global.getInt(context.contentResolver, "protect_battery", 0) > 0 }.getOrDefault(false)
-        // Half an icon of slack for icons we can't detect (location, NFC, alarms on some setups).
-        val right = dp(11f) + icons * dp(15.5f) + battery + (if (shield) dp(11f) else 0f) + dp(8f)
-        lastInfo = "icons=$icons battery=$level% shield=$shield hotspot=$lastHotspot up=[$lastIfaces]"
+        val right = dp(11f) + icons * dp(15.5f) + battery + (if (shield) dp(11f) else 0f)
+        lastInfo = "icons=$icons $lastFlags battery=$level% shield=$shield hotspot=$lastHotspot up=[$lastIfaces]"
         // Punch-holes aren't always centred: measure each side from the camera itself.
         leftRoom = max(cameraX - left - dp(4f), dp(56f))
-        rightRoom = max(screenWidth - right - cameraX - dp(4f), dp(56f))
+        rightRoom = max(screenWidth - right - cameraX - dp(3f), dp(56f))
         cachedHalf = minOf(leftRoom, rightRoom)
     }
 
@@ -104,9 +104,12 @@ class StatusRoom(private val context: Context) {
     private fun extraIcons(): Int {
         var n = 0
         val audio = context.getSystemService(AudioManager::class.java)
-        if (audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) n++
+        val silent = audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
+        if (silent) n++
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm != null && nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) n++
+        val dnd = nm != null && nm.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+        if (dnd) n++
+        lastFlags = "silent=$silent dnd=$dnd"
         // Mobile hotspot (best effort: the call is hidden on some builds).
         // Mobile hotspot: its own network interface comes up (Samsung "swlan0", others "ap0"/"wlan1").
         val sticky = runCatching {
@@ -130,10 +133,12 @@ class StatusRoom(private val context: Context) {
         if (hotspot) n++
         // VPN key/shield.
         val cm = context.getSystemService(ConnectivityManager::class.java)
+        // Only a VPN that actually carries the phone's traffic shows a key icon.
         val vpn = runCatching {
-            cm?.allNetworks?.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true } == true
+            cm?.activeNetwork?.let { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } == true
         }.getOrDefault(false)
         if (vpn) n++
+        lastFlags += " vpn=$vpn"
         return n
     }
 
