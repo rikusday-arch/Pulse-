@@ -26,6 +26,10 @@ class IslandAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         AuraSettings.init(this)
         LiveIsland.bind()
+        // Update check in the background: a minute after start, then every hour (the checker
+        // itself only goes online every 3 hours and notifies once per new version).
+        main.removeCallbacks(updateTick)
+        main.postDelayed(updateTick, 60_000L)
         overlay = OverlayController(this).also {
             it.start()
             OverlayController.current = it
@@ -59,7 +63,16 @@ class IslandAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val updateTick: Runnable = object : Runnable {
+        override fun run() {
+            runCatching { com.day.auraglass.studio.Updates.backgroundCheck(this@IslandAccessibilityService) }
+            main.postDelayed(this, 60 * 60_000L)
+        }
+    }
+
     private fun tearDown() {
+        main.removeCallbacks(updateTick)
         OverlayController.current = null
         overlay?.stop()
         overlay = null

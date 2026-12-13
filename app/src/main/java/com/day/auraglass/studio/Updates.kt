@@ -15,7 +15,11 @@ object Updates {
     /** github.com/…/raw/… follows the repository if it is ever renamed. */
     private const val MANIFEST = "https://github.com/rikusday-arch/Pulse-/raw/main/update.json"
     private const val PREFS = "pulse_updates"
-    private const val EVERY_MS = 6 * 60 * 60 * 1000L
+    /** Opening the app re-checks after 15 minutes; the background check runs every 3 hours. */
+    private const val EVERY_MS = 15 * 60 * 1000L
+    private const val BACKGROUND_MS = 3 * 60 * 60 * 1000L
+    private const val CHANNEL = "pulse_updates"
+    private const val NOTIFY_ID = 7301
 
     class Info(val versionCode: Long, val versionName: String, val notes: String, val apk: String)
 
@@ -45,6 +49,45 @@ object Updates {
             val newer = info?.takeIf { it.versionCode > installedCode(app) }
             main.post { done(newer) }
         }.apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Called from the always-running island service. At most every 3 hours it fetches the manifest
+     * and, once per new version, posts a normal Android notification: "Pulse 4.5.1 is available".
+     */
+    fun backgroundCheck(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("bg", 0L) < BACKGROUND_MS) return
+        prefs.edit().putLong("bg", now).apply()
+        check(app, force = true) { info ->
+            if (info == null) return@check
+            if (prefs.getLong("notified", 0L) >= info.versionCode) return@check
+            if (notify(app, info)) prefs.edit().putLong("notified", info.versionCode).apply()
+        }
+    }
+
+    private fun notify(context: Context, info: Info): Boolean {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled()) return false
+        nm.createNotificationChannel(
+            android.app.NotificationChannel(CHANNEL, "App updates", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Tells you when a new version of Pulse is out" },
+        )
+        val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(info.apk))
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = android.app.PendingIntent.getActivity(context, 0, open,
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = android.app.Notification.Builder(context, CHANNEL)
+            .setSmallIcon(context.resources.getIdentifier("ic_launcher_monochrome", "drawable", context.packageName).takeIf { it != 0 } ?: android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Pulse ${info.versionName} is available")
+            .setContentText(info.notes.ifBlank { "Tap to download the update." })
+            .setStyle(android.app.Notification.BigTextStyle().bigText(info.notes.ifBlank { "Tap to download the update." }))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        return runCatching { nm.notify(NOTIFY_ID, n); true }.getOrDefault(false)
     }
 
     private fun cached(context: Context): Info? {

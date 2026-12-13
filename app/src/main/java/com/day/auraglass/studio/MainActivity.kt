@@ -100,6 +100,14 @@ class MainActivity : Activity() {
         if (showcaseWanted) showcase?.start()
         safely { renderSetup(); renderStatus() }
         Updates.check(this, force = false) { info -> showUpdate(info) }
+        // Ask once for notifications, so update alerts can reach you outside the app.
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val p = getSharedPreferences("pulse_updates", MODE_PRIVATE)
+            if (!p.getBoolean("asked_notif", false)) {
+                p.edit().putBoolean("asked_notif", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
+            }
+        }
     }
 
     /** Empty until GitHub has a newer Pulse; then an "Update available" card sits on Home. */

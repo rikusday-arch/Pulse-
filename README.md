@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5.2**
 
 ### What's new in 4.5
 
@@ -32,6 +32,8 @@ Pulse turns the area around your front camera into a living black island that sh
 - Fixed Spotify showing up after unlocking when nothing was playing
 
 **4.5.1**: This update contains bug fixes.
+
+**4.5.2**: This update contains bug fixes.
 
 <sub>Earlier: 4.0.1 · bug fixes.</sub>
 
