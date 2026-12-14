@@ -116,7 +116,10 @@ class MainActivity : Activity() {
     private fun showUpdate(info: Updates.Info?) {
         updateSlot.removeAllViews()
         if (info == null || isFinishing) return
-        val c = card("Update available · ${info.versionName}", info.notes.ifBlank { "A new version of Pulse is ready." })
+        val c = card(
+            if (Updates.isMajor(this, info)) "Major update · Pulse ${info.versionName}" else "Update available · ${info.versionName}",
+            info.notes.ifBlank { "A new version of Pulse is ready." },
+        )
         c.addView(pill("Update", filled = true) {
             runCatching {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apk)))
@@ -172,7 +175,7 @@ class MainActivity : Activity() {
         val crash = CrashGuard.read(this)
         pages += page({ crash?.let { crashBanner(it) } }, { updateSlot }, { hero() }, { mirrorCard() }, { setupCard() })
         pages += page({ sectionHeader("Style", "Shape, motion and glass — watch the island change live.") }, { miniMirror() }, { customizeCard() }, { glassCard() })
-        pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { priorityCard() })
+        pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { stylesCard() }, { watchCard() }, { priorityCard() })
         pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of One UI.") }, { behaviourCard() }, { appsCard() }, { feedbackCard() }, {
             text("Pulse ${versionName()}", 12f, white45).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, dp(18f))
@@ -785,6 +788,52 @@ class MainActivity : Activity() {
 
 
 
+
+    /** Each activity's look: pick one option per row. Applies live. */
+    private val STYLE_OPTIONS = listOf(
+        Triple("lock", "Lock & unlock", listOf("face" to "Face scan", "padlock" to "Padlock", "minimal" to "Minimal")),
+        Triple("charging", "Charging", listOf("bolt" to "Glowing bolt", "battery" to "Battery", "ring" to "Ring")),
+        Triple("media", "Music", listOf("wave" to "Waveform", "time" to "Time left", "art" to "Album only")),
+        Triple("timer", "Timers", listOf("ring" to "Ring", "plain" to "Plain")),
+        Triple("recording", "Recording", listOf("pulse" to "Pulsing dot", "solid" to "Solid dot")),
+        Triple("workout", "Workouts", listOf("both" to "Time + heart", "heart" to "Heart rate", "time" to "Time only")),
+        Triple("holiday", "Holiday themes", listOf("on" to "Automatic", "christmas" to "Christmas now", "newyear" to "New Year now", "off" to "Off")),
+    )
+
+    private fun watchCard(): View {
+        val c = card("Galaxy Watch workouts", "After a watch workout syncs, the island shows its summary: time, distance and average heart rate. Turn on Samsung Health → Settings → Health Connect first.")
+        val granted = com.day.auraglass.core.liveactivities.HealthWorkouts.granted(this)
+        c.addView(pill(if (granted) "Connected ✓" else "Connect Health Connect", filled = !granted) {
+            runCatching { requestPermissions(com.day.auraglass.core.liveactivities.HealthWorkouts.PERMISSIONS, 77) }
+                .onFailure { Toast.makeText(this, "Health Connect isn't available", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10f) })
+        return c
+    }
+
+    private fun stylesCard(): View {
+        val c = card("Customise activities", "Choose how each activity looks in the island.")
+        val cfg = AuraSettings.config.value
+        for ((key, label, options) in STYLE_OPTIONS) {
+            c.addView(text(label, 14f, Color.WHITE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val current = cfg.styles[key] ?: options.first().first
+            val pills = ArrayList<TextView>()
+            options.forEach { (value, name) ->
+                lateinit var p: TextView
+                p = pill(name, filled = value == current) {
+                    AuraSettings.update { it.copy(styles = it.styles + (key to value)) }
+                    // Re-style the row in place.
+                    pills.forEachIndexed { i, v -> restylePill(v, options[i].first == value) }
+                }
+                pills += p
+                row.addView(p, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f); topMargin = dp(6f) })
+            }
+            c.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        }
+        return c
+    }
+
+    private fun restylePill(v: TextView, filled: Boolean) = stylePill(v, filled)
 
     private fun appsCard(): View {
         val c = card("Per-app rules", "Hide the island inside specific apps — camera, games, video players.")

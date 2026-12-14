@@ -555,6 +555,9 @@ class IslandView(
     }
 
     private val statusRoom = StatusRoom(context)
+
+    /** The look chosen for an activity in "Customise activities" (default when unset). */
+    private fun style(key: String, default: String): String = config.styles[key] ?: default
     /** Bubble size factor for tight status bars (1 = normal, down to 0.8). */
     private var bubbleK = 1f
 
@@ -709,6 +712,7 @@ class IslandView(
         val focus = if (state.mode == Mode.EXPANDED) state.expanded ?: state.primary else state.primary
         if (focus?.equalizer == true) return true
         if (SystemClock.uptimeMillis() < marqueeLiveUntil) return true      // scrolling long text
+        if (Season.current() != Season.Theme.NONE && state.mode != Mode.DORMANT) return true   // snow / sparks
         if (focus?.kind == ActivityKind.CHARGING) return true      // living battery, ~30 fps
         if (focus?.kind == ActivityKind.DOWNLOAD) return true      // gliding progress bar
         if (focus?.kind == ActivityKind.PAYMENT) return true
@@ -867,10 +871,92 @@ class IslandView(
             }
             if (deck > 0.01f) drawDeck(canvas, cx, top, w, compactH, expandedAlpha * deck, now)
         }
+        val season = Season.current()
+        if (season != Season.Theme.NONE && !previewMode) drawSeason(canvas, season, cx, top, w, h, r, morph)
         drawPrivacyDot(canvas, cx, w, morph)
         drawTuckDot(canvas, cx, w, morph)
         if (layer >= 0) canvas.restoreToCount(layer)
     }
+
+    // ───────────────────────────── Holiday themes ─────────────────────────────
+
+    private val seasonPath = android.graphics.Path()
+
+    /**
+     * Christmas: a little Santa hat on the island's left end and snow drifting inside it.
+     * New Year: golden sparks and firework bursts inside the island.
+     */
+    private fun drawSeason(canvas: Canvas, theme: Season.Theme, cx: Float, top: Float, w: Float, h: Float, r: Float, morph: Float) {
+        if (w < dp(20f) || h < dp(10f)) return
+        val t = SystemClock.uptimeMillis() / 1000f
+        // Inside the island: snow / sparks, clipped to its rounded shape.
+        val sv = canvas.save()
+        seasonPath.reset()
+        seasonPath.addRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, r, r, android.graphics.Path.Direction.CW)
+        canvas.clipPath(seasonPath)
+        val n = if (morph > 0.5f) 26 else 7
+        val strength = if (morph > 0.5f) 0.55f else 0.35f
+        for (i in 0 until n) {
+            val seed = i * 97.31f
+            val speed = 0.12f + (i % 5) * 0.035f
+            val ph = ((t * speed) + (seed % 1f) + i * 0.137f) % 1f
+            val x = cx - w / 2f + ((seed * 13.7f) % 1000f) / 1000f * w + sin(t * 1.3f + i) * dp(4f)
+            if (theme == Season.Theme.CHRISTMAS) {
+                val y = top + ph * h
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = (255 * strength * (1f - ph * 0.6f)).roundToInt()
+                canvas.drawCircle(x, y, dp(0.9f + (i % 3) * 0.55f), fillPaint)
+            } else {
+                // Rising golden sparks that twinkle.
+                val y = top + h - ph * h
+                fillPaint.color = if (i % 3 == 0) Color.WHITE else 0xFFFFD60A.toInt()
+                fillPaint.alpha = (255 * strength * (0.4f + 0.6f * abs(sin(t * 5f + i)))).roundToInt()
+                canvas.drawCircle(x, y, dp(0.8f + (i % 3) * 0.4f), fillPaint)
+            }
+        }
+        if (theme == Season.Theme.NEWYEAR && morph > 0.5f) {
+            // A firework bursting every couple of seconds somewhere in the card.
+            for (k in 0 until 2) {
+                val cyc = 2.2f
+                val tt = (t + k * 1.1f) % cyc / cyc
+                val idx = ((t + k * 1.1f) / cyc).toInt() + k * 7
+                val bx = cx - w / 2f + w * (0.2f + ((idx * 37) % 60) / 100f)
+                val by = top + h * (0.25f + ((idx * 53) % 40) / 100f)
+                val rad = dp(28f) * outCubic(tt)
+                for (s in 0 until 12) {
+                    val ang = s * (Math.PI.toFloat() * 2f / 12f)
+                    fillPaint.color = if (s % 2 == 0) 0xFFFFD60A.toInt() else Color.WHITE
+                    fillPaint.alpha = (255 * (1f - tt) * 0.8f).roundToInt()
+                    canvas.drawCircle(bx + kotlin.math.cos(ang) * rad, by + sin(ang) * rad, dp(1.3f), fillPaint)
+                }
+            }
+        }
+        canvas.restoreToCount(sv)
+        // Christmas: the Santa hat sits on the island's left end while it's a pill.
+        if (theme == Season.Theme.CHRISTMAS && morph < 0.5f) {
+            val a = (1f - morph * 2f).coerceIn(0f, 1f)
+            val hx = cx - w / 2f + r * 0.55f
+            val hy = top + dp(1f)
+            val s = h * 0.62f
+            val sv2 = canvas.save()
+            canvas.rotate(-24f, hx, hy)
+            seasonPath.reset()
+            seasonPath.moveTo(hx - s * 0.5f, hy)
+            seasonPath.quadTo(hx - s * 0.1f, hy - s * 0.95f, hx + s * 0.55f, hy - s * 0.7f)
+            seasonPath.quadTo(hx + s * 0.25f, hy - s * 0.35f, hx + s * 0.5f, hy)
+            seasonPath.close()
+            fillPaint.color = 0xFFE5383B.toInt()
+            fillPaint.alpha = (255 * a).roundToInt()
+            canvas.drawPath(seasonPath, fillPaint)
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = (255 * a).roundToInt()
+            canvas.drawRoundRect(hx - s * 0.6f, hy - s * 0.12f, hx + s * 0.6f, hy + s * 0.14f, s * 0.13f, s * 0.13f, fillPaint)
+            canvas.drawCircle(hx + s * 0.58f, hy - s * 0.7f, s * 0.14f, fillPaint)
+            canvas.restoreToCount(sv2)
+        }
+    }
+
+    private fun outCubic(x: Float): Float { val k = 1f - x.coerceIn(0f, 1f); return 1f - k * k * k }
 
     /** iPhone-style indicator: green dot = camera in use, orange = microphone, just right of the island. */
     private var tuckShown = 0f
@@ -936,6 +1022,14 @@ class IslandView(
             // Padlock in the left wing. Unlock: the shackle pops open, then the lock fades away.
             val px = cx - w / 2f + dp(12f) + baseH * 0.36f
             val size = baseH * 0.72f
+            if (style("lock", "face") == "minimal") {
+                // Minimal: a single soft dot that fades out on unlock.
+                val u = if (a.title == "Unlocked") (SystemClock.uptimeMillis() - unlockStart) / 1000f else 0f
+                fillPaint.color = Color.WHITE
+                fillPaint.alpha = (alpha * 255 * (1f - (u / 0.5f).coerceIn(0f, 1f))).roundToInt()
+                c.drawCircle(px, cy, dp(3.5f), fillPaint)
+                return
+            }
             if (a.title == "Unlocked") {
                 val u = (SystemClock.uptimeMillis() - unlockStart) / 1000f
                 val fade = ((u - 0.55f) / 0.4f).coerceIn(0f, 1f)
@@ -944,12 +1038,94 @@ class IslandView(
                 c.scale(sc * (1f - 0.25f * fade), sc * (1f - 0.25f * fade), px, cy)
                 scenes.drawPadlock(c, px, cy + dp(1f), size, shackle.value, alpha * (1f - fade))
                 c.restoreToCount(sv)
+                // Face / fingerprint recognised: corner brackets snap round the lock and a scan
+                // line sweeps down once, like Face ID, then the brackets fade with it.
+                val scan = (u / 0.45f).coerceIn(0f, 1f)
+                val ba = if (style("lock", "face") != "face") 0f else alpha * (1f - fade) * (if (u < 0.08f) u / 0.08f else 1f)
+                if (ba > 0.01f) {
+                    val half = size * (0.6f - 0.08f * scan)
+                    val arm = half * 0.42f
+                    strokePaint.color = Color.WHITE
+                    strokePaint.strokeWidth = dp(1.6f)
+                    strokePaint.strokeCap = Paint.Cap.ROUND
+                    strokePaint.alpha = (ba * 255).roundToInt()
+                    for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+                        val x0 = px + sx * half
+                        val y0 = cy + sy * half
+                        c.drawLine(x0, y0, x0 - sx * arm, y0, strokePaint)
+                        c.drawLine(x0, y0, x0, y0 - sy * arm, strokePaint)
+                    }
+                    if (scan < 1f) {
+                        val ly = cy - half + 2f * half * scan
+                        strokePaint.alpha = (ba * 180 * (1f - scan)).roundToInt()
+                        c.drawLine(px - half * 0.8f, ly, px + half * 0.8f, ly, strokePaint)
+                    }
+                }
             } else {
                 scenes.drawPadlock(c, px, cy + dp(1f), size, shackle.value, alpha)
             }
             return
         }
         if (wingW < dp(8f)) return
+        if (a.variant == "xmas" || a.variant == "newyear") {
+            val t = SystemClock.uptimeMillis() / 1000f
+            val gx = leftX + icon / 2f
+            if (a.variant == "xmas") {
+                // A little tree with a twinkling star.
+                val s = icon * 0.95f
+                fillPaint.color = 0xFF34C759.toInt()
+                fillPaint.alpha = a255
+                for (k in 0..2) {
+                    val ty = cy - s * 0.35f + k * s * 0.24f
+                    val half = s * (0.22f + k * 0.12f)
+                    seasonPath.reset()
+                    seasonPath.moveTo(gx, ty - s * 0.2f); seasonPath.lineTo(gx + half, ty + s * 0.12f); seasonPath.lineTo(gx - half, ty + s * 0.12f); seasonPath.close()
+                    c.drawPath(seasonPath, fillPaint)
+                }
+                fillPaint.color = 0xFFFFD60A.toInt()
+                fillPaint.alpha = (a255 * (0.6f + 0.4f * abs(sin(t * 4f)))).roundToInt()
+                c.drawCircle(gx, cy - s * 0.56f, s * 0.09f, fillPaint)
+            } else {
+                val tt = (t % 1.4f) / 1.4f
+                for (s in 0 until 10) {
+                    val ang = s * (Math.PI.toFloat() * 2f / 10f)
+                    val rr = icon * 0.45f * outCubic(tt)
+                    fillPaint.color = if (s % 2 == 0) 0xFFFFD60A.toInt() else Color.WHITE
+                    fillPaint.alpha = (a255 * (1f - tt * 0.8f)).roundToInt()
+                    c.drawCircle(gx + kotlin.math.cos(ang) * rr, cy + sin(ang) * rr, dp(1.4f), fillPaint)
+                }
+            }
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
+        if (a.variant == "shot" && a.art == null) {
+            iconPaint.color = Color.WHITE
+            iconPaint.alpha = a255
+            GlyphPainter.draw(c, Glyph.SCREENSHOT, leftX + icon / 2f, cy, icon, iconPaint)
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
+        if (a.variant == "shot" && a.art != null) {
+            // Screenshot: the real thumbnail, as a little rounded card.
+            val th = compactH * 0.7f
+            val tw = th * a.art.width / a.art.height.coerceAtLeast(1)
+            val l = leftX
+            val r0 = RectF(l, cy - th / 2f, l + tw.coerceAtMost(wingW), cy + th / 2f)
+            val sv = c.save()
+            val pth = android.graphics.Path().apply { addRoundRect(r0, dp(4f), dp(4f), android.graphics.Path.Direction.CW) }
+            c.clipPath(pth)
+            fillPaint.alpha = a255
+            c.drawBitmap(a.art, null, r0, fillPaint)
+            c.restoreToCount(sv)
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
         if (a.kind == ActivityKind.SYSTEM_EVENT && a.variant.isNotEmpty()) {
             val t = (SystemClock.uptimeMillis() - eventStart) / 1000f
             scenes.drawEvent(c, a, cx, cy, w, compactH, drawnRadius, camGap, t, alpha, baseH)
@@ -964,6 +1140,30 @@ class IslandView(
         }
         if (a.kind == ActivityKind.CAST) {
             scenes.drawEvent(c, a, cx, cy, w, compactH, drawnRadius, camGap, SystemClock.uptimeMillis() / 1000f, alpha, baseH)
+            if ((a.variant == "hotspot" || a.variant == "translate") && a.compactTrailing.isNotBlank()) {
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            }
+            return
+        }
+        if (a.kind == ActivityKind.RECORDING) {
+            // A red dot that breathes like a REC light, with a soft red glow.
+            val t = SystemClock.uptimeMillis() / 1000f
+            val paused = a.compactTrailing == "Paused"
+            val k = if (paused) 0.55f else if (style("recording", "pulse") == "solid") 1f else 0.75f + 0.25f * kotlin.math.sin(t * 4.2f)
+            val dx = leftX + icon / 2f
+            fillPaint.color = 0xFFFF3B30.toInt()
+            fillPaint.alpha = (alpha * 90 * k).roundToInt()
+            c.drawCircle(dx, cy, icon * 0.48f, fillPaint)
+            fillPaint.alpha = (alpha * 255 * (if (paused) 0.6f else 1f)).roundToInt()
+            c.drawCircle(dx, cy, icon * 0.3f * (0.92f + 0.08f * k), fillPaint)
+            val tr = trailingFor(a, now)
+            if (tr.isNotBlank()) {
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                shrinkFit(tr, compactPaint, wingW) { text -> drawRolling(c, "c:" + a.id, text, rightX, cy + textCenter(compactPaint), compactPaint) }
+            }
             return
         }
         if (a.kind == ActivityKind.DOWNLOAD) {
@@ -981,7 +1181,17 @@ class IslandView(
         }
         if (a.kind == ActivityKind.CHARGING) {
             val t = SystemClock.uptimeMillis() / 1000f
-            scenes.drawCharging(c, a, cx, cy, w, compactH, drawnRadius, camGap, t, alpha, accent, baseH)
+            val protectedNow = "Protected" in a.subtitle
+            when {
+                protectedNow -> scenes.drawShield(c, leftX + icon / 2f, cy, icon * 0.86f, t, alpha)
+                style("charging", "bolt") == "battery" -> scenes.battery(
+                    c, leftX, cy - icon * 0.26f, icon * 1.05f, icon * 0.52f, a.batteryLevel ?: 0.5f, alpha, t, charging = true,
+                    scheme = if ((a.batteryLevel ?: 1f) <= 0.2f) IslandScenes.SCHEME_RED else IslandScenes.SCHEME_GREEN,
+                )
+                style("charging", "bolt") == "ring" ->
+                    scenes.drawCharging(c, a.copy(variant = "wireless"), cx, cy, w, compactH, drawnRadius, camGap, t, alpha, accent, baseH)
+                else -> scenes.drawCharging(c, a, cx, cy, w, compactH, drawnRadius, camGap, t, alpha, accent, baseH)
+            }
             compactPaint.color = accent
             compactPaint.alpha = a255
             drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
@@ -990,6 +1200,26 @@ class IslandView(
         if (a.kind == ActivityKind.WORKOUT && a.variant.isNotEmpty()) {
             // The sport itself, animated, for as long as the workout runs.
             scenes.workout(c, leftX + icon / 2f + dp(2f), cy, baseH * 0.62f, SystemClock.uptimeMillis() / 1000f, a.variant, alpha)
+            // Heart rate from your watch: every few seconds the clock swaps for a beating heart + bpm.
+            val bpm = a.compactLeading.removePrefix("♥").trim().toIntOrNull()
+            val ws = style("workout", "both")
+            if (bpm != null && ws != "time" && (ws == "heart" || (now / 4_000L) % 2L == 1L)) {
+                val beat = ((SystemClock.uptimeMillis() % (60_000L / bpm.coerceIn(40, 220))).toFloat() / (60_000f / bpm.coerceIn(40, 220)))
+                val pulse = 1f + 0.18f * kotlin.math.exp(-beat * 9f)
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                val txt = "$bpm"
+                val tw = compactPaint.measureText(txt)
+                c.drawText(txt, rightX - tw, cy + textCenter(compactPaint), compactPaint)
+                val hx = rightX - tw - dp(10f)
+                val sv = c.save()
+                c.scale(pulse, pulse, hx, cy)
+                iconPaint.color = 0xFFFF375F.toInt()
+                iconPaint.alpha = a255
+                GlyphPainter.draw(c, Glyph.HEART, hx, cy, dp(13f), iconPaint)
+                c.restoreToCount(sv)
+                return
+            }
         } else if (a.kind == ActivityKind.POWERSHARE) {
             scenes.powerShare(c, leftX + icon / 2f + dp(2f), cy, baseH * 0.62f, SystemClock.uptimeMillis() / 1000f, alpha)
         } else if (a.kind == ActivityKind.NAVIGATION) {
@@ -1002,7 +1232,7 @@ class IslandView(
                 val tx = leftX + ic + dp(5f)
                 marquee(c, a.compactLeading, compactPaint, tx, cy + textCenter(compactPaint), wingW - ic - dp(5f))
             }
-        } else if (a.countdownEndElapsed != null) {
+        } else if (a.countdownEndElapsed != null && style("timer", "ring") == "ring") {
             // iOS timer: a ring that drains around the icon as time runs out.
             val end = a.countdownEndElapsed
             val left = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -1033,7 +1263,15 @@ class IslandView(
         // Too wide for the pill even at 85 %? Switch to the short form ("1:23") instead of "…".
         val trailing = if (fullTrailing.isNotBlank() && compactPaint.measureText(fullTrailing) * 0.66f > wingW)
             shortTrailing(a, now, fullTrailing) else fullTrailing
+        val mediaStyle = if (a.kind == ActivityKind.MEDIA) style("media", "wave") else "wave"
         when {
+            a.kind == ActivityKind.MEDIA && mediaStyle == "art" -> Unit
+            a.kind == ActivityKind.MEDIA && mediaStyle == "time" && a.seek != null && a.seek.durationMs > 0L -> {
+                val left = (a.seek.durationMs - a.seek.positionAt(now)).coerceAtLeast(0L)
+                compactPaint.color = Color.WHITE
+                compactPaint.alpha = a255
+                drawRolling(c, "c:" + a.id, "-" + formatTime(left, false), rightX, cy + textCenter(compactPaint), compactPaint)
+            }
             a.equalizer && trailing.isBlank() ->
                 // iOS: the compact waveform takes the album artwork's colour.
                 drawWave(c, rightX - dp(21f), cy, dp(21f), dp(15f), if (a.kind == ActivityKind.MEDIA && a.accent != 0) bright(a.accent) else accent, alpha, 1f)
@@ -1046,6 +1284,28 @@ class IslandView(
             }
             a.progress != null -> drawRing(c, rightX - icon / 2f, cy, icon * 0.42f, a.progress, accent, alpha)
         }
+    }
+
+    /** Mini map: a dashed road, the travelled part lit white, the car (or bag) on it, a pin at you. */
+    private fun drawRoad(c: Canvas, left: Float, y: Float, right: Float, f: Float, car: Boolean, alpha: Float) {
+        val pinR = dp(9f)
+        val end = right - pinR * 1.4f
+        val x = left + (end - left) * f
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = dp(2.4f)
+        strokePaint.alpha = (alpha * 60).roundToInt()
+        strokePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(5f), dp(5f)), 0f)
+        c.drawLine(x, y, end, y, strokePaint)
+        strokePaint.pathEffect = null
+        strokePaint.alpha = (alpha * 255).roundToInt()
+        c.drawLine(left, y, x, y, strokePaint)
+        iconPaint.color = Color.WHITE
+        iconPaint.alpha = (alpha * 255).roundToInt()
+        GlyphPainter.draw(c, Glyph.PIN, right - pinR, y - pinR * 0.35f, pinR * 2f, iconPaint)
+        fillPaint.color = Color.BLACK
+        fillPaint.alpha = (alpha * 255).roundToInt()
+        c.drawCircle(x, y, dp(11f), fillPaint)
+        GlyphPainter.draw(c, if (car) Glyph.CAR else Glyph.BAG, x, y, dp(17f), iconPaint)
     }
 
     /** Download pill: app icon · live bar along the bottom · percentage → tick when finished. */
@@ -1094,6 +1354,11 @@ class IslandView(
         val fraction = ringFraction(s, now)
         // Icon pops in with the bubble's own overshoot.
         val pop = grown.coerceIn(0.6f, 1.15f)
+        if (s.kind == ActivityKind.CHARGING && "Protected" in s.subtitle) {
+            // Battery protected: the shield, in the bubble too.
+            scenes.drawShield(c, bx, bubbleCy, br * 0.95f * pop, SystemClock.uptimeMillis() / 1000f, alpha)
+            return
+        }
         if (fraction != null) {
             drawRing(c, bx, bubbleCy, br - dp(3.5f), fraction, accent, alpha)
             drawIconOrArt(c, s, bx, bubbleCy, br * 0.95f * pop, accent, alpha, round = true)
@@ -1198,7 +1463,10 @@ class IslandView(
                 else seek.positionAt(now).toFloat() / seek.durationMs
             else -> ringFraction(a, now)
         }
-        if (hasBar(a) && fraction != null) {
+        if (hasBar(a) && fraction != null && (a.kind == ActivityKind.RIDESHARE || a.kind == ActivityKind.DELIVERY)) {
+            y += dp(18f)
+            drawRoad(c, left, y, right, fraction.coerceIn(0f, 1f), a.kind == ActivityKind.RIDESHARE, alpha)
+        } else if (hasBar(a) && fraction != null) {
             y += dp(16f)
             drawBar(c, left, y, right, dp(4f), fraction.coerceIn(0f, 1f), a.segments, accent, alpha)
             if (seek != null && seek.durationMs > 0L) {
@@ -1672,8 +1940,10 @@ class IslandView(
         val bodyB = bodyT + dp(30f)
 
         val level = (a.batteryLevel ?: 0f).coerceIn(0f, 1f)
-        scenes.battery(c, bodyL, bodyT, bodyR - bodyL, bodyB - bodyT, level, alpha, ambientTime, charging = true,
+        val prot = "Protected" in a.subtitle
+        scenes.battery(c, bodyL, bodyT, bodyR - bodyL, bodyB - bodyT, level, alpha, ambientTime, charging = !prot,
             scheme = if (level <= 0.2f) IslandScenes.SCHEME_RED else IslandScenes.SCHEME_GREEN)
+        if (prot) scenes.drawShield(c, bodyR + dp(10f), bodyT + dp(2f), dp(16f), ambientTime, alpha)
 
         chargingText(c, a, level, bodyR + dp(18f), right, y, alpha)
     }
@@ -1896,7 +2166,8 @@ class IslandView(
     /** Progress is always light: white glass with a soft glow. Only red (low battery, recording) stays. */
     private fun progressColor(color: Int): Int {
         val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
-        return if (r > 200 && g < 110 && b < 110) color else Color.WHITE
+        if (r > 200 && g < 110 && b < 110) return color
+        return if (Season.current() == Season.Theme.NEWYEAR) 0xFFFFD60A.toInt() else Color.WHITE
     }
 
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1938,6 +2209,23 @@ class IslandView(
             fillPaint.color = progressColor(color)
             fillPaint.alpha = (alpha * 255).roundToInt()
             c.drawRoundRect(l, t, end, t + h, rad, rad, fillPaint)
+            if (Season.current() == Season.Theme.CHRISTMAS && end - l > h * 2f) {
+                // Candy cane: red stripes sliding along the filled part.
+                val sv = c.save()
+                c.clipRect(l, t, end, t + h)
+                fillPaint.color = 0xFFE5383B.toInt()
+                fillPaint.alpha = (alpha * 255).roundToInt()
+                val step = h * 2.4f
+                val shift = (SystemClock.uptimeMillis() / 1000f * h * 3f) % step
+                var x = l - step + shift
+                while (x < end) {
+                    seasonPath.reset()
+                    seasonPath.moveTo(x, t + h); seasonPath.lineTo(x + h, t); seasonPath.lineTo(x + h * 2f, t); seasonPath.lineTo(x + h, t + h); seasonPath.close()
+                    c.drawPath(seasonPath, fillPaint)
+                    x += step
+                }
+                c.restoreToCount(sv)
+            }
         }
     }
 

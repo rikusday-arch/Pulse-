@@ -19,12 +19,16 @@ class NotificationRouter(context: Context, private val orchestrator: ActivityOrc
     private val app = context.applicationContext
     private val parsers: List<NotificationParser> = listOf(
         CallParser,
+        RecordingParser,
+        LoadsheddingParser,
+        ScreenshotParser,
+        HotspotParser,
+        TranslateParser,
         PaymentParser,
         PowerShareParser,
         NavigationParser,
         AlarmParser,
         TimerParser,
-        RecordingParser,
         WorkoutParser,
         ApplianceParser,
         RideshareDeliveryParser,
@@ -49,6 +53,8 @@ class NotificationRouter(context: Context, private val orchestrator: ActivityOrc
         } else {
             null
         }
+        NotifHistory.add(sbn, parsed)
+        runCatching { BatteryProtect.onPosted(sbn) }
         val previous = keyToId[sbn.key]
         if (parsed == null) {
             if (previous != null) {
@@ -80,8 +86,10 @@ class NotificationRouter(context: Context, private val orchestrator: ActivityOrc
     }
 
     fun onRemoved(sbn: StatusBarNotification) {
+        runCatching { BatteryProtect.onRemoved(sbn) }
         val id = keyToId.remove(sbn.key) ?: return
         if (keyToId.containsValue(id)) return          // another notification still feeds this activity
+        if (id.startsWith("shot:")) return              // screenshots stay their few seconds even if One UI clears it
         TimerParser.forget(id)
         // A download that disappears near the end finished: play the tick instead of vanishing.
         val dl = orchestrator.get(id)
@@ -98,4 +106,25 @@ class NotificationRouter(context: Context, private val orchestrator: ActivityOrc
         keyToId.values.forEach { orchestrator.remove(it) }
         keyToId.clear()
     }
+}
+
+
+/** The last notifications Pulse saw and what it made of them, for the hidden diagnostics screen. */
+object NotifHistory {
+    private val items = ArrayDeque<String>()
+
+    @Synchronized
+    fun add(sbn: StatusBarNotification, parsed: com.day.auraglass.core.orchestrator.LiveActivity?) {
+        val n = sbn.notification
+        val e = n.extras
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(50)
+        val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().take(70)
+        val result = parsed?.let { "${it.kind} '${it.title}' trailing='${it.compactTrailing}'" } ?: "nothing"
+        items.addFirst("$time ${sbn.packageName} ongoing=${n.flags and Notification.FLAG_ONGOING_EVENT != 0} cat=${n.category} '$title' / '$text' → $result")
+        while (items.size > 40) items.removeLast()
+    }
+
+    @Synchronized
+    fun dump(): String = items.joinToString("\n")
 }

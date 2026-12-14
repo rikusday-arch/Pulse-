@@ -170,6 +170,16 @@ internal fun mapActions(context: Context, n: Notification, limit: Int): List<Isl
             "resume" in l || "start" in l || "play" in l || "continue" in l -> Glyph.PLAY to 0x33FFFFFF
             "stop" in l || "cancel" in l || "dismiss" in l || "reset" in l || "delete" in l -> Glyph.CLOSE to 0x33FFFFFF
             "done" in l || "complete" in l || "mark" in l || "got it" in l -> Glyph.CHECK to 0x33FFFFFF
+            "share" in l || "deel" in l || "send" in l || "stuur" in l -> Glyph.SHARE to 0x33FFFFFF
+            "edit" in l || "bewerk" in l || "crop" in l || "markup" in l || "draw" in l -> Glyph.PEN to 0x33FFFFFF
+            "copy" in l || "kopieer" in l -> Glyph.COPY to 0x33FFFFFF
+            "lap" in l || "rondte" in l -> Glyph.TIMER to 0x33FFFFFF
+            "snooze" in l || "sluimer" in l -> Glyph.BELL_OFF to 0x33FFFFFF
+            "navigat" in l || "direction" in l || "route" in l -> Glyph.NAV to 0x33FFFFFF
+            "message" in l || "text" in l || "chat" in l -> Glyph.CHAT to 0x33FFFFFF
+            "call" in l || "bel" == l -> Glyph.PHONE to 0x33FFFFFF
+            "download" in l || "install" in l || "update" in l -> Glyph.DOWNLOAD to 0x33FFFFFF
+            "open" in l || "view" in l || "see" in l || "show" in l || "bekyk" in l -> Glyph.PLUS to 0x33FFFFFF
             else -> Glyph.DOT to 0x33FFFFFF
         }
         val pi = a.actionIntent

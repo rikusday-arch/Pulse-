@@ -126,6 +126,8 @@ class IslandScenes(private val density: Float) {
             "net-on" -> network(c, wg, cy, t, alpha, on = true)
             "hot" -> hot(c, wg, cy, t, alpha)
             "cast" -> cast(c, wg, cy, t, alpha)
+            "hotspot" -> hotspotScene(c, wg, cy, t, alpha)
+            "translate" -> translateScene(c, wg, cy, t, alpha)
             else -> glyph(c, a.glyph, wg.left, cy, wg.size, Color.WHITE, alpha)
         }
         c.restoreToCount(s)
@@ -665,6 +667,75 @@ class IslandScenes(private val density: Float) {
             }
         } else {
             doneTick(c, wg.right, cy, size * 0.7f, t - 0.65f, alpha, Color.WHITE)
+        }
+    }
+
+    /** Battery protected: a glowing shield that breathes slowly. */
+    fun drawShield(c: Canvas, x: Float, y: Float, size: Float, t: Float, alpha: Float) {
+        val b = 0.5f + 0.5f * sin(t * 1.6f)
+        // Drawn as a real path (not an icon font): flat top corners, curved sides meeting in a point.
+        val w = size * 0.74f
+        val h = size * 0.9f
+        val top = y - h / 2f
+        val p = android.graphics.Path().apply {
+            moveTo(x, top)
+            lineTo(x + w / 2f, top + h * 0.16f)
+            lineTo(x + w / 2f, top + h * 0.48f)
+            cubicTo(x + w / 2f, top + h * 0.78f, x + w * 0.22f, top + h * 0.93f, x, top + h)
+            cubicTo(x - w * 0.22f, top + h * 0.93f, x - w / 2f, top + h * 0.78f, x - w / 2f, top + h * 0.48f)
+            lineTo(x - w / 2f, top + h * 0.16f)
+            close()
+        }
+        glowFill.color = Color.WHITE
+        glowFill.alpha = a255(alpha * (0.3f + 0.25f * b))
+        c.drawPath(p, glowFill)
+        fill.shader = null
+        fill.color = Color.WHITE
+        fill.alpha = a255(alpha)
+        c.drawPath(p, fill)
+        // A small check cut into it, in black.
+        stroke.shader = null
+        stroke.color = Color.BLACK
+        stroke.alpha = a255(alpha)
+        stroke.strokeWidth = size * 0.09f
+        stroke.strokeCap = Paint.Cap.ROUND
+        stroke.strokeJoin = Paint.Join.ROUND
+        val ck = android.graphics.Path().apply {
+            moveTo(x - w * 0.2f, y + h * 0.02f)
+            lineTo(x - w * 0.04f, y + h * 0.17f)
+            lineTo(x + w * 0.22f, y - h * 0.12f)
+        }
+        c.drawPath(ck, stroke)
+    }
+
+    /** Hotspot: the antenna with signal rings rolling outward. */
+    private fun hotspotScene(c: Canvas, wg: Wings, cy: Float, t: Float, alpha: Float) {
+        val size = wg.size
+        stroke.shader = null
+        stroke.color = Color.WHITE
+        stroke.strokeWidth = dp(1.3f)
+        for (i in 0 until 2) {
+            val ph = ((t * 0.6f) + i * 0.5f) % 1f
+            stroke.alpha = a255(alpha * (1f - ph) * 0.55f)
+            c.drawCircle(wg.left, cy, size * (0.3f + 0.4f * ph), stroke)
+        }
+        glowingGlyph(c, Glyph.HOTSPOT, wg.left, cy, size * 0.62f, Color.WHITE, alpha, glow = 0.3f)
+    }
+
+    /** Live Translate: two voices taking turns, drawn as two little bar groups trading height. */
+    private fun translateScene(c: Canvas, wg: Wings, cy: Float, t: Float, alpha: Float) {
+        val size = wg.size
+        val turn = (sin(t * 1.6f) + 1f) / 2f
+        fill.shader = null
+        for (side in 0..1) {
+            val k = if (side == 0) turn else 1f - turn
+            val bx = wg.left - size * 0.28f + side * size * 0.5f
+            for (i in 0 until 3) {
+                val h = size * (0.16f + 0.42f * k * (0.5f + 0.5f * sin(t * 9f + i * 1.7f + side)))
+                fill.color = Color.WHITE
+                fill.alpha = a255(alpha * (0.45f + 0.55f * k))
+                c.drawRoundRect(bx + i * size * 0.13f, cy - h / 2f, bx + i * size * 0.13f + size * 0.07f, cy + h / 2f, size * 0.04f, size * 0.04f, fill)
+            }
         }
     }
 

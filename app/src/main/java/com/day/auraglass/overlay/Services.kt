@@ -30,6 +30,8 @@ class IslandAccessibilityService : AccessibilityService() {
         // itself only goes online every 3 hours and notifies once per new version).
         main.removeCallbacks(updateTick)
         main.postDelayed(updateTick, 60_000L)
+        main.removeCallbacks(healthTick)
+        main.postDelayed(healthTick, 20_000L)
         overlay = OverlayController(this).also {
             it.start()
             OverlayController.current = it
@@ -71,8 +73,17 @@ class IslandAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Finished Galaxy Watch workouts from Health Connect: checked every 2 minutes. */
+    private val healthTick: Runnable = object : Runnable {
+        override fun run() {
+            runCatching { com.day.auraglass.core.liveactivities.HealthWorkouts.check(this@IslandAccessibilityService, LiveIsland.orchestrator) }
+            main.postDelayed(this, 120_000L)
+        }
+    }
+
     private fun tearDown() {
         main.removeCallbacks(updateTick)
+        main.removeCallbacks(healthTick)
         OverlayController.current = null
         overlay?.stop()
         overlay = null
@@ -100,6 +111,7 @@ class IslandNotificationListener : NotificationListenerService() {
             .sortedByDescending { (if ("oneconnect" in it.packageName || "smartthings" in it.packageName || "share" in it.packageName || "nearby" in it.packageName) 2 else 0) + (if (it.isOngoing) 1 else 0) }
         val sb = StringBuilder("Pulse diagnostics · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}\n")
         sb.append(OverlayController.current?.debugLayout() ?: "Layout: overlay not running").append("\n")
+        sb.append("\nRecent (newest first):\n").append(com.day.auraglass.core.liveactivities.NotifHistory.dump()).append("\n")
         val rank = android.service.notification.NotificationListenerService.Ranking()
         for (sbn in list) {
             val n = sbn.notification

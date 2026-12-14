@@ -62,6 +62,8 @@ class LiveSignals(context: Context, private val orchestrator: ActivityOrchestrat
         runCatching { cameras?.unregisterAvailabilityCallback(camCallback) }
         runCatching { connectivity?.unregisterNetworkCallback(netCallback) }
         runCatching { power?.removeThermalStatusListener(thermalListener) }
+        runCatching { app.unregisterReceiver(batteryTemp) }
+        handler.removeCallbacks(hotspotTick)
         runCatching { displays?.unregisterDisplayListener(displayListener) }
         runCatching { app.unregisterReceiver(pkgReceiver) }
         handler.removeCallbacksAndMessages(null)
@@ -152,13 +154,92 @@ class LiveSignals(context: Context, private val orchestrator: ActivityOrchestrat
         val was = lastThermal
         lastThermal = status
         if (status >= PowerManager.THERMAL_STATUS_SEVERE && was < PowerManager.THERMAL_STATUS_SEVERE) {
-            flash("hot", Glyph.BOLT, "Phone is hot", 5_000L, urgent = true)
+            flash("hot", Glyph.THERMO, "Phone is hot", 5_000L, urgent = true)
+        }
+        updateHeat(status)
+    }
+
+    /**
+     * While the phone is warm (moderate or worse) a "Cooling down" pill stays up with the battery
+     * temperature and a bar from 35 °C to 50 °C, until it's back to normal.
+     */
+    private var heatShown = false
+
+    private fun updateHeat(status: Int) {
+        val i = app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        val temp = (i?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        // Warm = the system says so, or the battery itself is at 40 °C+ (off again below 38 °C).
+        val hot = status >= PowerManager.THERMAL_STATUS_MODERATE || temp >= 40f || (heatShown && temp >= 38f)
+        if (!hot) {
+            if (heatShown) orchestrator.remove(HEAT_ID)
+            heatShown = false
+            handler.removeCallbacks(heatTick)
+            return
+        }
+        heatShown = true
+        orchestrator.upsert(
+            LiveActivity(
+                id = HEAT_ID, kind = ActivityKind.SYSTEM_EVENT, glyph = Glyph.THERMO,
+                title = if (status >= PowerManager.THERMAL_STATUS_SEVERE) "Phone is hot" else "Cooling down",
+                subtitle = "Some features may slow down until it cools",
+                compactTrailing = if (temp > 0f) "${temp.toInt()}°" else "Warm",
+                progress = ((temp - 35f) / 15f).coerceIn(0.05f, 1f),
+                accent = 0xFFFF9F0A.toInt(),
+            ),
+        )
+        handler.removeCallbacks(heatTick)
+        handler.postDelayed(heatTick, 30_000L)
+    }
+
+    private var lastTempCheck = 0L
+    private val batteryTemp = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: android.content.Intent?) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastTempCheck < 15_000L) return
+            lastTempCheck = now
+            updateHeat(power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE)
         }
     }
+
+    private var hotspotOn = false
+    private val hotspotTick = object : Runnable {
+        override fun run() {
+            val on = runCatching {
+                java.net.NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { ni ->
+                    val n = ni.name.lowercase(java.util.Locale.US)
+                    ni.isUp && (n.startsWith("swlan") || n.startsWith("ap") || n.startsWith("softap") || n == "wlan1")
+                }
+            }.getOrDefault(false)
+            if (on != hotspotOn) {
+                hotspotOn = on
+                if (on) {
+                    orchestrator.upsert(
+                        LiveActivity(
+                            id = "hotspot", kind = ActivityKind.CAST, glyph = Glyph.HOTSPOT, title = "Mobile hotspot",
+                            subtitle = "Sharing your connection", compactTrailing = "On", variant = "hotspot",
+                            accent = 0xFF64D2FF.toInt(), announceKey = "hotspot-on",
+                        ),
+                    )
+                } else {
+                    orchestrator.remove("hotspot")
+                }
+            }
+            handler.postDelayed(this, 8_000L)
+        }
+    }
+
+    private val heatTick = Runnable { updateHeat(power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) }
 
     private fun startThermal() {
         lastThermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
         power?.addThermalStatusListener(app.mainExecutor, thermalListener)
+        updateHeat(lastThermal)
+        handler.removeCallbacks(hotspotTick)
+        handler.post(hotspotTick)
+        // The battery broadcast fires on every temperature change: re-check heat cheaply.
+        runCatching {
+            app.registerReceiver(batteryTemp, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        }
     }
 
     // ── Smart View / external displays ─────────────────────────────────
@@ -241,6 +322,7 @@ class LiveSignals(context: Context, private val orchestrator: ActivityOrchestrat
 
     private companion object {
         const val EVENT_ID = "system-event"
+        const val HEAT_ID = "heat"
         const val CAST_ID = "cast"
         val CAST_NAME = Regex("smart ?view|wireless|miracast|hdmi|dex|cast|chromecast", RegexOption.IGNORE_CASE)
     }

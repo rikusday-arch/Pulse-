@@ -54,6 +54,11 @@ object CallParser : NotificationParser {
         }
 
         val voip = sbn.packageName !in DIALERS
+        // Caller photo: the contact's picture from the call's Person, else the notification's big icon.
+        val photo = runCatching {
+            e.getParcelable("android.callPerson", Person::class.java)?.icon?.renderBitmap(app, 160)
+                ?: n.getLargeIcon()?.renderBitmap(app, 160)
+        }.getOrNull()
         return LiveActivity(
             id = "call:${sbn.key}",
             kind = if (incoming) ActivityKind.INCOMING_CALL else ActivityKind.ACTIVE_CALL,
@@ -71,6 +76,7 @@ object CallParser : NotificationParser {
             urgent = incoming,
             chronometerStartWall = if (!incoming && chrono) n.`when` else null,
             equalizer = !incoming,
+            art = photo,
             sourcePackage = sbn.packageName,
             contentIntent = n.contentIntent ?: n.fullScreenIntent,
         )
@@ -90,6 +96,7 @@ object NavigationParser : NotificationParser {
     override fun parse(context: Context, sbn: StatusBarNotification): LiveActivity? {
         val n = sbn.notification
         if (sbn.packageName !in NAV_PACKAGES && n.category != Notification.CATEGORY_NAVIGATION) return null
+        if ("smartcapture" in sbn.packageName || "recorder" in sbn.packageName) return null   // One UI screen recorder uses this category
         if (!sbn.isOngoingish) return null
         val t = NotifText(sbn)
         val match = DISTANCE.find(t.title) ?: DISTANCE.find(t.all)

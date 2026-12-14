@@ -167,6 +167,14 @@ object FlightTransitParser : NotificationParser {
                 accent = if (delay != null) ORANGE else CYAN,
                 accent2 = BLUE,
                 metrics = listOfNotNull(gate?.let { it to "Gate" }, boarding?.let { it to "Boarding" }, (status to "Status")),
+                // Ring drains toward boarding time (within the last 2 hours).
+                countdownEndElapsed = boarding?.let { b ->
+                    val (h, m) = b.split(':').map { it.toInt() }
+                    val cal = java.util.Calendar.getInstance()
+                    val diff = (h * 60 + m) - (cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE))
+                    if (diff in 0..120) SystemClock.elapsedRealtime() + diff * 60_000L else null
+                },
+                countdownTotalMs = 120 * 60_000L,
                 urgent = URGENT.containsMatchIn(t.all),
                 actions = mapActions(context, n, 2),
                 sourcePackage = sbn.packageName,
@@ -375,13 +383,15 @@ object RecordingParser : NotificationParser {
         val paused = Regex("paused|gepouseer", CASE).containsMatchIn(t.all)
         val chrono = e.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && n.`when` > 0L
         val screen = "screen" in pkg || "smartcapture" in pkg || Regex("screen|skerm", CASE).containsMatchIn(t.all)
+        // One UI's recorder puts the running time in the text ("00:09") instead of a chronometer.
+        val shown = Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b""").find(t.text)?.value
         return LiveActivity(
             id = "rec:${sbn.key}",
             kind = ActivityKind.RECORDING,
             glyph = Glyph.RECORD,
             title = if (screen) "Screen recording" else "Recording",
             subtitle = if (paused) "Paused" else appLabel(context, sbn.packageName),
-            compactTrailing = if (paused) "Paused" else if (chrono) "" else "REC",
+            compactTrailing = if (paused) "Paused" else if (chrono) "" else shown ?: "REC",
             chronometerStartWall = if (chrono && !paused) n.`when` else null,
             accent = RED,
             accent2 = RED,

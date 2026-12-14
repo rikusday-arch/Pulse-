@@ -81,13 +81,19 @@ object Updates {
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val n = android.app.Notification.Builder(context, CHANNEL)
             .setSmallIcon(context.resources.getIdentifier("ic_launcher_monochrome", "drawable", context.packageName).takeIf { it != 0 } ?: android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Pulse ${info.versionName} is available")
+            .setContentTitle(if (isMajor(context, info)) "Major update · Pulse ${info.versionName} is here" else "Pulse ${info.versionName} is available")
             .setContentText(info.notes.ifBlank { "Tap to download the update." })
             .setStyle(android.app.Notification.BigTextStyle().bigText(info.notes.ifBlank { "Tap to download the update." }))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
         return runCatching { nm.notify(NOTIFY_ID, n); true }.getOrDefault(false)
+    }
+
+    /** A new first number (4.x → 5.0) is a major update. */
+    fun isMajor(context: Context, info: Info): Boolean {
+        val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+        return info.versionName.substringBefore('.') != installed.substringBefore('.')
     }
 
     private fun cached(context: Context): Info? {

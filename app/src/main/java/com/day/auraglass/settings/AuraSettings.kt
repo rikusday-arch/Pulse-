@@ -38,6 +38,8 @@ data class AuraConfig(
     val offsetY: Float = 0f,
     val ranks: Map<ActivityKind, Int> = defaultRanks(),
     val disabledKinds: Set<ActivityKind> = emptySet(),
+    /** Per-activity look, e.g. "lock" → "face", "charging" → "ring". Missing = the default. */
+    val styles: Map<String, String> = emptyMap(),
     val hiddenApps: Set<String> = emptySet(),
 ) {
     companion object {
@@ -130,6 +132,8 @@ object AuraSettings {
             disabledKinds = p.getStringSet("disabledKinds", emptySet()).orEmpty()
                 .mapNotNull { name -> ActivityKind.entries.firstOrNull { it.name == name } }.toSet(),
             hiddenApps = p.getStringSet("hiddenApps", emptySet()).orEmpty().toSet(),
+            styles = p.getStringSet("styles", emptySet()).orEmpty()
+                .mapNotNull { e -> e.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap(),
         )
     }
 
@@ -165,6 +169,7 @@ object AuraSettings {
             putFloat("offsetY", c.offsetY)
             c.ranks.forEach { (k, v) -> putInt("rank_${k.name}", v) }
             putStringSet("disabledKinds", c.disabledKinds.map { it.name }.toSet())
+            putStringSet("styles", c.styles.map { "${it.key}=${it.value}" }.toSet())
             putStringSet("hiddenApps", c.hiddenApps)
         }.apply()
     }

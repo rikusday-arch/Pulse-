@@ -14,9 +14,31 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **4.5.2**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.0**
 
-### What's new in 4.5
+### 🚀 What's new in 5.0 (major update)
+
+- **Calls with faces**: the caller's photo, the call time, and mute / speaker / end
+- **Screen recording**: a breathing red REC light with the live time, then "Recording saved"
+- **Screenshots**: the thumbnail drops into the island with real Share and Edit buttons
+- **Loadshedding**: countdown to the next slot with the stage and times (EskomSePush alerts)
+- **Face-scan unlock**: brackets and a scan line, like Face ID
+- **Battery protection**: a glowing shield when Protect battery is on, and "Full by 06:30" overnight
+- **Heat warning**: a thermometer with the live battery temperature until the phone cools down
+- **Hotspot**: shows while you're sharing your connection
+- **Ride mini-map**: your Uber / Bolt car or delivery driving toward you on a little road
+- **Flights**: a ring that counts down to boarding, with the gate
+- **Live Translate / Interpreter**: shows while Galaxy AI is translating a call
+- **Galaxy Watch workouts**: the summary (time, distance, average heart rate, calories) after it syncs. *Set up:* Samsung Health → Settings → Health Connect → on, then Pulse → Activities → Connect Health Connect
+- **Customise activities**: choose the look of the lock, charging, music, timers, recording and workouts
+- **Holiday themes**: Christmas (20–30 Dec) and New Year (31 Dec – 2 Jan) switch on by themselves
+- **Update notifications**: new versions now arrive as a normal notification
+- Real icons on notification buttons, many fixes and smoother sizing around your status bar
+
+<details>
+<summary>Earlier updates</summary>
+
+**4.5**
 
 - Fits your status bar: the island and bubbles fill the free space and make room for silent, Do Not Disturb, hotspot and more
 - The first bubble now sits on the clock side, so the island can be bigger
@@ -35,7 +57,8 @@ Pulse turns the area around your front camera into a living black island that sh
 
 **4.5.2**: This update contains bug fixes.
 
-<sub>Earlier: 4.0.1 · bug fixes.</sub>
+**4.0.1**: This update contains bug fixes.
+</details>
 
 **Installing:** open the file on your phone and install it. You may need to allow "Install unknown apps" for your browser or file manager. New versions install over the old one and keep your settings. Pulse tells you in the app when an update is available.
 
@@ -74,12 +97,13 @@ Open Pulse and follow the setup steps:
 1. **Notification access**: lets Pulse see your live activities.
 2. **Accessibility**: draws the island around the camera. Pulse does not read what is on your screen.
 3. **Unrestricted battery**: stops your phone from putting Pulse to sleep.
+4. *(Optional)* **Health Connect**: for Galaxy Watch workout summaries.
 
 Optional: allow the **audio permission** for the beat-synced waveform. Pulse listens to the music that is *playing*, never the microphone.
 
 ## Privacy
 
-Pulse works entirely on your phone: no accounts, no analytics, and nothing about you is ever sent anywhere. Its only internet use is checking this GitHub page for a newer version (`update.json`).
+Pulse works entirely on your phone: no accounts, no analytics, and nothing about you is ever sent anywhere. Its only internet use is checking this GitHub page for a newer version (`update.json`) and the current holiday theme (`theme.json`). Health data (watch workouts) is read on your phone and never leaves it.
 
 ## Known limits
 

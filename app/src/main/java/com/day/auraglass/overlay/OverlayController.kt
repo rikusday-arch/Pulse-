@@ -88,7 +88,14 @@ class OverlayController(private val service: AccessibilityService) : IslandView.
             }
             locked = keyguard.isKeyguardLocked
             when (i.action) {
-                Intent.ACTION_USER_PRESENT -> playUnlock()
+                Intent.ACTION_USER_PRESENT -> {
+                    playUnlock()
+                    runCatching {
+                        Season.refreshRemote(service)
+                        // Let the unlock play first, then the day's festive greeting.
+                        view.postDelayed({ Season.maybeGreet(service, LiveIsland.orchestrator) }, 1_600L)
+                    }
+                }
                 Intent.ACTION_SCREEN_OFF -> {
                     // Get the lock-screen island ready *now*, while it's dark, so waking is instant.
                     main.removeCallbacks(hidePadlock)

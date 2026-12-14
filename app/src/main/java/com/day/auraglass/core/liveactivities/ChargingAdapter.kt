@@ -53,7 +53,11 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         }
     }
 
+    /** Re-draw now (One UI's protection notice came or went). */
+    fun refresh() { lastIntent?.let { if (plugged) publish(it) } }
+
     fun start() {
+        BatteryProtect.onChange = { handler.post { refresh() } }
         if (registered) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -128,11 +132,31 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         val tier = tierFor(peakWatts, plugType)
 
         val remaining = battery.computeChargeTimeRemaining()
+        // Samsung "Protect battery" (Basic / Adaptive / Maximum): whatever mode is chosen, the island
+        // shows the shield exactly when One UI itself says charging is paused to protect the battery,
+        // using the limit One UI states ("limited to 80%"). Settings are only a fallback.
+        val protectSetting = runCatching { android.provider.Settings.Global.getInt(app.contentResolver, "protect_battery", 0) > 0 }.getOrDefault(false)
+        val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, 0)
+        val holding = status != BatteryManager.BATTERY_STATUS_CHARGING && fraction < 0.995f
+        // One UI tops up between 79 % and 80 % while protecting, flipping between "charging" and
+        // "stopped": treat anything within 1 % of the stated limit as protected, so it doesn't flicker.
+        val lim = BatteryProtect.limit
+        val nearLimit = lim != null && (BatteryProtect.mentioned || protectSetting) && (fraction * 100f) >= lim - 1.5f
+        // Protect battery switched on (any mode): the island shows the shield the whole time you're
+        // plugged in, just like One UI's own shield next to the battery.
+        val protect = protectSetting || BatteryProtect.active || nearLimit || holding && BatteryProtect.mentioned
+        val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
         val eta = when {
+            protect -> BatteryProtect.limit?.let { "Protected · stops at $it%" } ?: "Protected"
             fraction >= 0.995f -> "Fully charged"
+            remaining > 3 * 60 * 60_000L -> {
+                // Overnight: say when it'll be full instead of a long countdown.
+                val at = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(System.currentTimeMillis() + remaining))
+                "Full by $at"
+            }
             remaining > 0 -> "Full in ${formatEta(remaining)}"
             else -> ""
-        }
+        }.let { if (temp >= 41f) "$it · ${"%.0f".format(temp)}°C, cooling" .trimStart(' ', '·') else it }
         val keep = AuraSettings.config.value.keepChargingPill
         orchestrator.upsert(
             LiveActivity(
@@ -182,5 +206,39 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
     private companion object {
         const val ID = "charging"
         const val SHOW_MS = 6_000L
+    }
+}
+
+
+/** One UI's own "Charging stopped to protect your battery · limited to 80%" notice, as seen by the router. */
+object BatteryProtect {
+    @Volatile var active = false
+    @Volatile var limit: Int? = null
+    /** One UI has said protection is on ("will stop at 80%"), even while still topping up. */
+    @Volatile var mentioned = false
+    @Volatile var onChange: (() -> Unit)? = null
+    private var key: String? = null
+    private val NOTICE = Regex("""protect(?:ing)? (?:your )?battery|battery protection|beskerm""", RegexOption.IGNORE_CASE)
+    private val STOPPED = Regex("""stopped|limited|paused|gestop|beperk""", RegexOption.IGNORE_CASE)
+    private val LIMIT = Regex("""(\d{2,3})\s?%""")
+
+    fun onPosted(sbn: android.service.notification.StatusBarNotification) {
+        if (sbn.packageName != "com.android.systemui") return
+        val e = sbn.notification.extras
+        val all = "${e.getCharSequence(android.app.Notification.EXTRA_TITLE)} ${e.getCharSequence(android.app.Notification.EXTRA_TEXT)}"
+        if (!NOTICE.containsMatchIn(all)) return
+        val was = active
+        val wasMentioned = mentioned
+        mentioned = true
+        active = STOPPED.containsMatchIn(all)
+        limit = LIMIT.findAll(all).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it in 50..100 }.lastOrNull() ?: limit
+        key = sbn.key
+        if (was != active || !wasMentioned) onChange?.invoke()
+    }
+
+    fun onRemoved(sbn: android.service.notification.StatusBarNotification) {
+        if (sbn.key != key) return
+        key = null
+        if (active) { active = false; onChange?.invoke() }
     }
 }
