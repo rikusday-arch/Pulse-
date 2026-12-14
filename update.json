@@ -1,6 +1,6 @@
 {
-  "versionCode": 73,
-  "versionName": "5.1",
-  "notes": "Every activity now has its own soft, iPhone-style colour (you can turn Colour off in settings). The battery shield now only shows when charging is really held back.",
+  "versionCode": 74,
+  "versionName": "5.1.1",
+  "notes": "This update contains bug fixes.",
   "apk": "https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk"
 }

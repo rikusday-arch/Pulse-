@@ -364,7 +364,7 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
         row.addView(pill("Report a bug", filled = false) {
-            emailDeveloper("Pulse bug report", "What happened:\n\n\nPhone: ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} · Pulse ${versionName()}")
+            emailDeveloper("Pulse bug report · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}", "What happened:\n\n\n" + bugDetails())
         }, gap())
         c.addView(row)
         return c
@@ -372,6 +372,24 @@ class MainActivity : Activity() {
 
     private fun versionName(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+
+    /** Everything needed to fix a bug on someone else's phone, attached to every report automatically. */
+    private fun bugDetails(): String {
+        val sb = StringBuilder("──── Details for the developer (sent automatically) ────\n")
+        sb.append("Phone: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · Pulse ${versionName()}\n")
+        sb.append("Accessibility on: ${Permissions.accessibilityEnabled(this)} · Notification access: ${Permissions.notificationAccess(this)} · Battery unrestricted: ${Permissions.batteryUnrestricted(this)}\n")
+        sb.append("Status: ${com.day.auraglass.overlay.IslandStatus.text.value}\n")
+        val cfg = AuraSettings.config.value
+        sb.append("Settings: alwaysOn=${cfg.alwaysOn} idle=${cfg.idleStyle} lockscreen=${cfg.showOnLockscreen} hideFullscreen=${cfg.hideInFullscreen} offset=${cfg.offsetX},${cfg.offsetY} hiddenApps=${cfg.hiddenApps.size} styles=${cfg.styles}\n")
+        runCatching {
+            val d = getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            sb.append("Cutout: ${d?.cutout?.boundingRects} · screen ${resources.displayMetrics.widthPixels}x${resources.displayMetrics.heightPixels} @${resources.displayMetrics.density}\n")
+        }
+        sb.append(com.day.auraglass.overlay.OverlayController.current?.debugLayout() ?: "Layout: overlay not running").append("\n")
+        val diag = com.day.auraglass.overlay.IslandNotificationListener.instance?.diagnose()
+        if (diag != null) sb.append("\n").append(diag.take(6000))
+        return sb.toString()
+    }
 
     private fun emailDeveloper(subject: String, body: String) {
         val i = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:"))

@@ -14,12 +14,14 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.1**
 
 ### ✨ What's new in 5.1
 
 - **Colour**: every activity now has its own soft, iPhone-style colour. Green for charging and calls, orange for timers, blue for navigation, lime for workouts, indigo for flights and more. Music follows the album colour. Prefer all white? Turn **Colour** off in settings.
 - **Battery protection fix**: the shield now only shows when charging is actually held back, not while the phone is still charging
+
+**5.1.1**: This update contains bug fixes.
 
 <details>
 <summary>Earlier updates</summary>
