@@ -22,7 +22,7 @@ import java.util.Calendar
 object Season {
     enum class Theme { NONE, CHRISTMAS, NEWYEAR }
 
-    private const val REMOTE = "https://github.com/rikusday-arch/Pulse-/raw/main/theme.json"
+    private const val REMOTE = "https://github.com/rikusday-arch/Pulse-/raw/main/config.json"
     @Volatile private var remote = "auto"
     @Volatile private var checkedAt = 0L
 

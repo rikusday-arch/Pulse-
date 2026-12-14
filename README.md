@@ -31,7 +31,6 @@ Pulse turns the area around your front camera into a living black island that sh
 - **Live Translate / Interpreter**: shows while Galaxy AI is translating a call
 - **Galaxy Watch workouts**: the summary (time, distance, average heart rate, calories) after it syncs. *Set up:* Samsung Health → Settings → Health Connect → on, then Pulse → Activities → Connect Health Connect
 - **Customise activities**: choose the look of the lock, charging, music, timers, recording and workouts
-- **Holiday themes**: Christmas (20–30 Dec) and New Year (31 Dec – 2 Jan) switch on by themselves
 - **Update notifications**: new versions now arrive as a normal notification
 - Real icons on notification buttons, many fixes and smoother sizing around your status bar
 
@@ -103,7 +102,7 @@ Optional: allow the **audio permission** for the beat-synced waveform. Pulse lis
 
 ## Privacy
 
-Pulse works entirely on your phone: no accounts, no analytics, and nothing about you is ever sent anywhere. Its only internet use is checking this GitHub page for a newer version (`update.json`) and the current holiday theme (`theme.json`). Health data (watch workouts) is read on your phone and never leaves it.
+Pulse works entirely on your phone: no accounts, no analytics, and nothing about you is ever sent anywhere. Its only internet use is checking this GitHub page for a newer version (`update.json`) and a small settings file (`config.json`). Health data (watch workouts) is read on your phone and never leaves it.
 
 ## Known limits
 

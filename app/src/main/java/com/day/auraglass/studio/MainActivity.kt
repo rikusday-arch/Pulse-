@@ -797,7 +797,7 @@ class MainActivity : Activity() {
         Triple("timer", "Timers", listOf("ring" to "Ring", "plain" to "Plain")),
         Triple("recording", "Recording", listOf("pulse" to "Pulsing dot", "solid" to "Solid dot")),
         Triple("workout", "Workouts", listOf("both" to "Time + heart", "heart" to "Heart rate", "time" to "Time only")),
-        Triple("holiday", "Holiday themes", listOf("on" to "Automatic", "christmas" to "Christmas now", "newyear" to "New Year now", "off" to "Off")),
+        Triple("holiday", "Holiday themes", listOf("on" to "On", "off" to "Off")),
     )
 
     private fun watchCard(): View {
@@ -813,7 +813,14 @@ class MainActivity : Activity() {
     private fun stylesCard(): View {
         val c = card("Customise activities", "Choose how each activity looks in the island.")
         val cfg = AuraSettings.config.value
+        val holidayVisible = com.day.auraglass.overlay.Season.current() != com.day.auraglass.overlay.Season.Theme.NONE ||
+            cfg.styles["holiday"] == "off" || run {
+                val cal = java.util.Calendar.getInstance()
+                (cal.get(java.util.Calendar.MONTH) == java.util.Calendar.DECEMBER && cal.get(java.util.Calendar.DAY_OF_MONTH) >= 20) ||
+                    cal.get(java.util.Calendar.MONTH) == java.util.Calendar.JANUARY && cal.get(java.util.Calendar.DAY_OF_MONTH) <= 2
+            }
         for ((key, label, options) in STYLE_OPTIONS) {
+            if (key == "holiday" && !holidayVisible) continue
             c.addView(text(label, 14f, Color.WHITE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val current = cfg.styles[key] ?: options.first().first
