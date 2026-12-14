@@ -26,7 +26,7 @@ data class AuraConfig(
     // Customization
     val alwaysOn: Boolean = true,
     val autoExpand: Boolean = false,
-    val colorful: Boolean = false,           // false = clean monochrome (white/grey), true = app colours
+    val colorful: Boolean = true,            // false = clean monochrome (white/grey), true = app colours
     val bluetoothPopups: Boolean = true,         // events stay compact unless you tap (calls always expand)
     val idleStyle: String = "PILL",          // PILL · RING
     val idleBreathing: Boolean = false,
@@ -118,7 +118,7 @@ object AuraSettings {
             systemMonitor = p.getBoolean("systemMonitor", d.systemMonitor),
             alwaysOn = p.getBoolean("alwaysOn", d.alwaysOn),
             autoExpand = p.getBoolean("autoExpand", d.autoExpand),
-            colorful = p.getBoolean("colorful", d.colorful),
+            colorful = p.getBoolean("colorful2", d.colorful),
             bluetoothPopups = p.getBoolean("bluetoothPopups", d.bluetoothPopups),
             idleStyle = p.getString("idleStyle", d.idleStyle) ?: d.idleStyle,
             idleBreathing = p.getBoolean("idleBreathing", d.idleBreathing),
@@ -152,7 +152,7 @@ object AuraSettings {
             putBoolean("systemMonitor", c.systemMonitor)
             putBoolean("alwaysOn", c.alwaysOn)
             putBoolean("autoExpand", c.autoExpand)
-            putBoolean("colorful", c.colorful)
+            putBoolean("colorful2", c.colorful)
             putBoolean("bluetoothPopups", c.bluetoothPopups)
             putBoolean("lockIcon", c.lockIcon)
             putBoolean("unlockAnimation", c.unlockAnimation)

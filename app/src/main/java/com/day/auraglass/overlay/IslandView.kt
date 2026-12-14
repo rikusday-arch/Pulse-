@@ -2299,19 +2299,58 @@ class IslandView(
     }
 
     // ── Helpers ────────────────────────────────────────────────────────
-    private fun accentOf(a: LiveActivity, urgent: Boolean): Int = when {
-        urgent -> 0xFFFF9F0A.toInt()                                  // only "about to happen" gets colour
-        a.kind == ActivityKind.RECORDING -> 0xFFFF3B30.toInt()            // recording is always red
-        a.kind == ActivityKind.CHARGING || (a.kind == ActivityKind.SYSTEM_EVENT && a.batteryLevel != null) ->
-            if ((a.batteryLevel ?: 1f) <= 0.2f) 0xFFFF453A.toInt() else Color.WHITE
-        !config.colorful -> Color.WHITE                                  // clean, premium monochrome
-        a.accent != 0 -> a.accent
-        else -> monetA
+    /** iPhone system colours (dark mode), softened a touch so they glow calmly instead of shouting. */
+    private fun soft(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        hsv[1] = (hsv[1] * 0.78f).coerceAtMost(0.72f)
+        hsv[2] = hsv[2].coerceIn(0.82f, 0.96f)
+        return Color.HSVToColor(hsv)
+    }
+    private val GREEN = soft(0xFF30D158.toInt()); private val RED = soft(0xFFFF453A.toInt())
+    private val ORANGE = soft(0xFFFF9F0A.toInt()); private val YELLOW = soft(0xFFFFD60A.toInt())
+    private val BLUE = soft(0xFF0A84FF.toInt()); private val TEAL = soft(0xFF40C8E0.toInt())
+    private val INDIGO = soft(0xFF5E5CE6.toInt()); private val PINK = soft(0xFFFF375F.toInt())
+    private val MINT = soft(0xFF66D4CF.toInt()); private val LIME = soft(0xFF9DE85B.toInt())
+    private val WARM = 0xFFFFF1D6.toInt()
+
+    private fun accentOf(a: LiveActivity, urgent: Boolean): Int {
+        val low = (a.batteryLevel ?: 1f) <= 0.2f
+        if (urgent) return ORANGE
+        if (a.kind == ActivityKind.RECORDING) return RED
+        if (!config.colorful) return when {
+            (a.kind == ActivityKind.CHARGING || a.batteryLevel != null) && low -> RED
+            else -> Color.WHITE
+        }
+        return when (a.kind) {
+            ActivityKind.CHARGING -> if (low) RED else GREEN
+            ActivityKind.INCOMING_CALL, ActivityKind.ACTIVE_CALL, ActivityKind.POWERSHARE -> GREEN
+            ActivityKind.ALARM -> ORANGE
+            ActivityKind.TIMER -> if (a.variant == "loadshedding") YELLOW else ORANGE
+            ActivityKind.NAVIGATION, ActivityKind.DOWNLOAD, ActivityKind.PAYMENT -> BLUE
+            ActivityKind.CAST -> if (a.variant == "translate") TEAL else BLUE
+            ActivityKind.RIDESHARE -> TEAL
+            ActivityKind.FLIGHT -> INDIGO
+            ActivityKind.DELIVERY -> YELLOW
+            ActivityKind.WORKOUT -> LIME
+            ActivityKind.APPLIANCE -> MINT
+            ActivityKind.FLASHLIGHT -> WARM
+            ActivityKind.MEDIA -> if (a.accent != 0) bright(a.accent) else PINK
+            ActivityKind.SYSTEM_EVENT -> when {
+                a.batteryLevel != null -> if (low) RED else GREEN
+                a.variant == "shot" -> Color.WHITE
+                a.accent != 0 && a.accent != Color.WHITE -> soft(a.accent)
+                else -> Color.WHITE
+            }
+            ActivityKind.SPORTS -> if (a.accent != 0) soft(a.accent) else Color.WHITE
+            else -> Color.WHITE   // lock, notifications: clean white like iOS
+        }
     }
 
     private fun tintedTrailing(kind: ActivityKind) = kind == ActivityKind.TIMER || kind == ActivityKind.CHARGING ||
         kind == ActivityKind.NAVIGATION || kind == ActivityKind.RIDESHARE || kind == ActivityKind.DELIVERY ||
-        kind == ActivityKind.ACTIVE_CALL
+        kind == ActivityKind.ACTIVE_CALL || kind == ActivityKind.WORKOUT ||
+        kind == ActivityKind.FLIGHT || kind == ActivityKind.RECORDING
 
     private fun ringFraction(a: LiveActivity, now: Long): Float? {
         val end = a.countdownEndElapsed

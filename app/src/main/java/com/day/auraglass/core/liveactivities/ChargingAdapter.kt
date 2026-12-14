@@ -142,9 +142,11 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         // "stopped": treat anything within 1 % of the stated limit as protected, so it doesn't flicker.
         val lim = BatteryProtect.limit
         val nearLimit = lim != null && (BatteryProtect.mentioned || protectSetting) && (fraction * 100f) >= lim - 1.5f
-        // Protect battery switched on (any mode): the island shows the shield the whole time you're
-        // plugged in, just like One UI's own shield next to the battery.
-        val protect = protectSetting || BatteryProtect.active || nearLimit || holding && BatteryProtect.mentioned
+        // Shield only when charging is really held back: One UI says it's paused, the battery sits at
+        // its limit, or the phone is plugged in but not charging with Protect battery on. While it is
+        // still filling up (below the limit) it's a normal charge, even with Protect battery on.
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING && !nearLimit
+        val protect = !charging && (BatteryProtect.active || nearLimit || holding && (protectSetting || BatteryProtect.mentioned))
         val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
         val eta = when {
             protect -> BatteryProtect.limit?.let { "Protected · stops at $it%" } ?: "Protected"

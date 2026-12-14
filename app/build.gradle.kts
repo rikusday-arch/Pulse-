@@ -11,8 +11,8 @@ android {
         applicationId = "com.day.auraglass"
         minSdk = 33          // AGSL RuntimeShader needs Android 13
         targetSdk = 35
-        versionCode = 71
-        versionName = "5.0.2"
+        versionCode = 73
+        versionName = "5.1"
     }
 
     buildTypes {

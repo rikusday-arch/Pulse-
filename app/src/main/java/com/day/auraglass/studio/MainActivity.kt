@@ -619,7 +619,7 @@ class MainActivity : Activity() {
         c.addView(toggle("Always-on island", "A permanent black pill around the camera, like iPhone. Tap it for quick controls (flashlight, sound, screenshot, lock), hold it to open Studio.", cfg.alwaysOn) { on ->
             AuraSettings.update { it.copy(alwaysOn = on) }
         })
-        c.addView(toggle("Colourful activities", "Off = clean white-on-black like iPhone. On = each app's own colours.", cfg.colorful) { on ->
+        c.addView(toggle("Colour", "On = soft iPhone-style colour for each activity. Off = clean white only.", cfg.colorful) { on ->
             AuraSettings.update { it.copy(colorful = on) }
         })
         c.addView(toggle("Auto-expand for events", "Off = notifications, charging and scores stay small until you tap (calls always open)", cfg.autoExpand) { on ->
