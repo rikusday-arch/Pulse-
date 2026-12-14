@@ -905,9 +905,11 @@ class IslandView(
         material.draw(canvas, frame)
 
         val p = state.primary
-        val compactAlpha = (1f - morph * 2.4f).coerceIn(0f, 1f) * protectFactor()
+        val morphAlpha = (1f - morph * 2.4f).coerceIn(0f, 1f)
+        // Screen protection only dims; the blur belongs to the open/close morph alone.
+        val compactAlpha = morphAlpha * protectFactor()
         if (p != null && compactAlpha > 0f) {
-            val blur = ((1f - compactAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(8f))
+            val blur = ((1f - morphAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(8f))
             withBlur(canvas, compactNode, blur) { c ->
                 val z = 1f + morph * 0.35f              // content swells with the island as it opens
                 val sv = c.save()

@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.0.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.0.2**
 
 ### 🚀 What's new in 5.0 (major update)
 
@@ -35,6 +35,8 @@ Pulse turns the area around your front camera into a living black island that sh
 - Real icons on notification buttons, many fixes and smoother sizing around your status bar
 
 **5.0.1**: This update contains bug fixes.
+
+**5.0.2**: This update contains bug fixes.
 
 <details>
 <summary>Earlier updates</summary>

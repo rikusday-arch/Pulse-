@@ -17,7 +17,7 @@ object Updates {
     private const val PREFS = "pulse_updates"
     /** Opening the app re-checks after 15 minutes; the background check runs every 3 hours. */
     private const val EVERY_MS = 15 * 60 * 1000L
-    private const val BACKGROUND_MS = 3 * 60 * 60 * 1000L
+    private const val BACKGROUND_MS = 60 * 60 * 1000L       // at most once an hour
     private const val CHANNEL = "pulse_updates"
     private const val NOTIFY_ID = 7301
 

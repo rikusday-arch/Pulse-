@@ -92,6 +92,8 @@ class OverlayController(private val service: AccessibilityService) : IslandView.
                     playUnlock()
                     runCatching {
                         Season.refreshRemote(service)
+                        // Unlocking is a good moment to look for a new Pulse (at most hourly).
+                        com.day.auraglass.studio.Updates.backgroundCheck(service)
                         // Let the unlock play first, then the day's festive greeting.
                         view.postDelayed({ Season.maybeGreet(service, LiveIsland.orchestrator) }, 1_600L)
                     }
