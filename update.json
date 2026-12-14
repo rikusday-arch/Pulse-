@@ -1,6 +1,6 @@
 {
-  "versionCode": 68,
-  "versionName": "5.0",
-  "notes": "MAJOR UPDATE: calls with photos, screen recording, screenshot Share/Edit, loadshedding countdown, face-scan unlock, battery shield, heat warning, hotspot, ride mini-map, Live Translate, Galaxy Watch workouts and customise every activity. Install now!",
+  "versionCode": 70,
+  "versionName": "5.0.1",
+  "notes": "This update contains bug fixes.",
   "apk": "https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk"
 }

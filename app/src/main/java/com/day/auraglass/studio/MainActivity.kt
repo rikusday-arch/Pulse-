@@ -798,6 +798,7 @@ class MainActivity : Activity() {
         Triple("recording", "Recording", listOf("pulse" to "Pulsing dot", "solid" to "Solid dot")),
         Triple("workout", "Workouts", listOf("both" to "Time + heart", "heart" to "Heart rate", "time" to "Time only")),
         Triple("holiday", "Holiday themes", listOf("on" to "On", "off" to "Off")),
+        Triple("oled", "Screen protection (OLED)", listOf("standard" to "Standard", "max" to "Maximum", "off" to "Off")),
     )
 
     private fun watchCard(): View {

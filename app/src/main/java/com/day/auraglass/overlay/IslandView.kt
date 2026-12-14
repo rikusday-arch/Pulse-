@@ -413,6 +413,11 @@ class IslandView(
     private fun pillTop() = geometry.compactCenterY - compactHeight() / 2f
 
     private fun retarget() {
+        val changeKey = "${state.mode}|${state.primary?.id}|${state.primary?.title}|${state.secondary?.id}|${state.expanded?.id}"
+        if (changeKey != lastChangeKey) {
+            lastChangeKey = changeKey
+            markChanged()
+        }
         val g = geometry
         val compactH = compactHeight()
         val camD = g.cameraRadius * 2f
@@ -712,6 +717,7 @@ class IslandView(
         val focus = if (state.mode == Mode.EXPANDED) state.expanded ?: state.primary else state.primary
         if (focus?.equalizer == true) return true
         if (SystemClock.uptimeMillis() < marqueeLiveUntil) return true      // scrolling long text
+        if (SystemClock.uptimeMillis() < dimFadeUntil) return true          // screen-protection fade
         if (Season.current() != Season.Theme.NONE && state.mode != Mode.DORMANT) return true   // snow / sparks
         if (focus?.kind == ActivityKind.CHARGING) return true      // living battery, ~30 fps
         if (focus?.kind == ActivityKind.DOWNLOAD) return true      // gliding progress bar
@@ -760,6 +766,67 @@ class IslandView(
     override fun onDraw(canvas: Canvas) {
         frameCounter++
         hits.clear()
+        val shiftSave = canvas.save()
+        val (sx, sy) = pixelShift()
+        if (sx != 0f || sy != 0f) canvas.translate(sx, sy)
+        try {
+            drawFrame(canvas)
+        } finally {
+            canvas.restoreToCount(shiftSave)
+        }
+    }
+
+    // ───────────────────────────── OLED screen protection ─────────────────────────────
+    // Standard: content drifts ±1.5 dp every 3 min, dims to 65 % after 2 min unchanged, white at 94 %.
+    // Maximum:  ±3 dp every minute, dims to 45 % after 45 s, white at 88 %.  Off: none of it.
+    private data class Oled(val shiftDp: Float, val periodMs: Long, val dimAfterMs: Long, val dimTo: Float, val white: Float)
+
+    private fun oled(): Oled? = when (style("oled", "standard")) {
+        "off" -> null
+        "max" -> Oled(3f, 60_000L, 45_000L, 0.45f, 0.88f)
+        else -> Oled(1.5f, 180_000L, 120_000L, 0.65f, 0.94f)
+    }
+
+    private var lastChangeMs = SystemClock.uptimeMillis()
+    private var lastChangeKey = ""
+    private var dimShown = 1f
+
+    private fun pixelShift(): Pair<Float, Float> {
+        val o = oled() ?: return 0f to 0f
+        val step = (System.currentTimeMillis() / o.periodMs) % 8
+        val ang = step * (Math.PI.toFloat() / 4f)
+        return dp(o.shiftDp) * kotlin.math.cos(ang) to dp(o.shiftDp) * sin(ang)
+    }
+
+    /** Brightness factor for the small island's content: softer white, dimmed when nothing changes. */
+    private fun protectFactor(): Float {
+        val o = oled() ?: return 1f
+        val still = SystemClock.uptimeMillis() - lastChangeMs > o.dimAfterMs
+        val target = if (still) o.dimTo else 1f
+        dimShown += (target - dimShown) * 0.08f
+        if (abs(dimShown - target) < 0.01f) dimShown = target
+        return o.white * dimShown
+    }
+
+    private fun markChanged() {
+        lastChangeMs = SystemClock.uptimeMillis()
+        val o = oled() ?: return
+        removeCallbacks(oledTick)
+        postDelayed(oledTick, o.dimAfterMs + 50L)
+    }
+
+    /** Wakes the view to fade the dim in and to move to the next shift position. */
+    private val oledTick = object : Runnable {
+        override fun run() {
+            dimFadeUntil = SystemClock.uptimeMillis() + 1_500L
+            scheduleFrame()
+            val o = oled() ?: return
+            postDelayed(this, o.periodMs)
+        }
+    }
+    private var dimFadeUntil = 0L
+
+    private fun drawFrame(canvas: Canvas) {
         val g = geometry
         val now = SystemClock.elapsedRealtime()
         val compactH = compactHeight()
@@ -838,7 +905,7 @@ class IslandView(
         material.draw(canvas, frame)
 
         val p = state.primary
-        val compactAlpha = (1f - morph * 2.4f).coerceIn(0f, 1f)
+        val compactAlpha = (1f - morph * 2.4f).coerceIn(0f, 1f) * protectFactor()
         if (p != null && compactAlpha > 0f) {
             val blur = ((1f - compactAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(8f))
             withBlur(canvas, compactNode, blur) { c ->
@@ -1348,7 +1415,7 @@ class IslandView(
     private fun drawBubble(c: Canvas, s: LiveActivity, compactH: Float, now: Long, bx: Float, br: Float) {
         val full = compactH / 2f
         val grown = (br / full).coerceIn(0f, 1.3f)
-        val alpha = ((grown - 0.5f) / 0.5f).coerceIn(0f, 1f)
+        val alpha = ((grown - 0.5f) / 0.5f).coerceIn(0f, 1f) * protectFactor()
         if (alpha <= 0f) return
         val accent = accentOf(s, s.id in state.urgentIds)
         val fraction = ringFraction(s, now)
@@ -2440,6 +2507,7 @@ class IslandView(
         bubble2DrawnR > dp(4f) && hypot(x - bubble2Cx, y - bubbleCy) <= bubble2DrawnR + dp(8f)
 
     override fun onDown(x: Float, y: Float): Boolean {
+        markChanged()
         if (docked || (state.mode == Mode.DORMANT && !config.alwaysOn)) return false
         val inMain = isInsideMain(x, y)
         val inBubble = isInsideBubble(x, y)
