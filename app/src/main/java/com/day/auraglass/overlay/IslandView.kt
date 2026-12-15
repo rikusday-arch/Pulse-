@@ -126,8 +126,21 @@ class IslandView(
         override fun run() {
             orchestrator.tick()
             // Clocks tick every second; otherwise re-fit to the status bar every 2 s (icons come and go).
-            if (hasTimeBasedContent() || (++roomTick % 2 == 0 && (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT))) retarget()
+            if (hasTimeBasedContent()) retarget()
             postDelayed(this, 1_000L)
+        }
+    }
+    /** Re-fit to the status bar twice a second, so the island makes room as soon as icons appear. */
+    private var lastRoomKey = 0f
+    private val roomCheck = object : Runnable {
+        override fun run() {
+            if (state.mode == Mode.COMPACT || state.mode == Mode.SPLIT) {
+                val cx = if (previewMode) geometry.screenWidth / 2f else geometry.cameraCenterX
+                statusRoom.refresh(geometry.screenWidth, cx)
+                val k = statusRoom.leftRoom * 7f + statusRoom.rightRoom
+                if (k != lastRoomKey) { lastRoomKey = k; retarget() }
+            }
+            postDelayed(this, 500L)
         }
     }
 
@@ -244,6 +257,7 @@ class IslandView(
         subscriptions += com.day.auraglass.core.liveactivities.Privacy.mic.observe { post { privacyChangedAt = SystemClock.uptimeMillis(); scheduleFrame() } }
         subscriptions += com.day.auraglass.core.liveactivities.Privacy.camera.observe { post { privacyChangedAt = SystemClock.uptimeMillis(); scheduleFrame() } }
         postDelayed(secondTick, 1_000L)
+        postDelayed(roomCheck, 500L)
         updateSensors()
     }
 
@@ -266,6 +280,7 @@ class IslandView(
         subscriptions.forEach { it.cancel() }
         subscriptions.clear()
         removeCallbacks(secondTick)
+        removeCallbacks(roomCheck)
         Choreographer.getInstance().removeFrameCallback(this)
         removeCallbacks(lowRateTick)
         removeCallbacks(peekRunnable)

@@ -35,7 +35,7 @@ class StatusRoom(private val context: Context) {
         val dm = res.displayMetrics
         val key = res.configuration.fontScale * 1000f + dm.density + screenWidth + cameraX * 3f
         val now = SystemClock.elapsedRealtime()
-        if (key == cachedKey && now - checkedAt < 1_500L) return cachedHalf
+        if (key == cachedKey && now - checkedAt < 400L) return cachedHalf
         compute(screenWidth, cameraX)
         cachedKey = key
         checkedAt = now
@@ -64,7 +64,14 @@ class StatusRoom(private val context: Context) {
         probe.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, dm)
 
         val clock = probe.measureText(DateFormat.getTimeFormat(context).format(Date()))
-        val left = dp(16f) + clock
+        // Left of the camera: the clock, then app notification icons, then (One UI 7) Samsung's
+        // live "Now" chip for timers, recordings, calls and navigation, which can't be turned off.
+        val (notifIcons, chipText) = runCatching { leftItems() }.getOrDefault(0 to null)
+        probe.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, dm)
+        val chip = if (chipText != null) dp(30f) + probe.measureText(chipText) else 0f
+        val notifW = if (notifIcons > 0) dp(4f) + minOf(notifIcons, 3) * dp(15.5f) + (if (notifIcons > 3) dp(8f) else 0f) else 0f
+        val left = dp(16f) + clock + notifW + (if (chip > 0f) chip + dp(4f) else 0f)
+        leftExtra = "notifIcons=$notifIcons chip=${chipText != null}"
 
         val cx = screenWidth / 2f
         // Estimate: clock on the left; signal, network and battery % on the right.
@@ -83,10 +90,10 @@ class StatusRoom(private val context: Context) {
         // Samsung's battery-protection shield sits right after the battery number.
         val shield = runCatching { Settings.Global.getInt(context.contentResolver, "protect_battery", 0) > 0 }.getOrDefault(false)
         val right = dp(11f) + icons * dp(15.5f) + battery + (if (shield) dp(11f) else 0f)
-        lastInfo = "icons=$icons $lastFlags battery=$level% shield=$shield hotspot=$lastHotspot up=[$lastIfaces]"
+        lastInfo = "$leftExtra icons=$icons $lastFlags battery=$level% shield=$shield hotspot=$lastHotspot up=[$lastIfaces]"
         // Punch-holes aren't always centred: measure each side from the camera itself.
-        leftRoom = max(cameraX - left - dp(4f), dp(56f))
-        rightRoom = max(screenWidth - right - cameraX - dp(3f), dp(56f))
+        leftRoom = max(cameraX - left - dp(8f), dp(56f))
+        rightRoom = max(screenWidth - right - cameraX - dp(7f), dp(56f))
         cachedHalf = minOf(leftRoom, rightRoom)
     }
 
@@ -99,6 +106,43 @@ class StatusRoom(private val context: Context) {
         probe.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, dm)
         val left = dp(16f) + probe.measureText("00:00")
         return max(minOf(cameraX - left, screenWidth - right - cameraX) - dp(4f), dp(56f))
+    }
+
+    private var leftExtra = ""
+
+    private val samsungChip = android.os.Build.MANUFACTURER.equals("samsung", true) &&
+        android.os.Build.VERSION.SDK_INT == 35
+
+    /**
+     * App notification icons One UI shows next to the clock (distinct apps with alerting
+     * notifications), and the text of Samsung's One UI 7 live chip if one is showing.
+     */
+    private fun leftItems(): Pair<Int, String?> {
+        val l = com.day.auraglass.overlay.IslandNotificationListener.instance ?: return 0 to null
+        val active = l.activeNotifications ?: return 0 to null
+        val ranking = l.currentRanking
+        val r = android.service.notification.NotificationListenerService.Ranking()
+        val pkgs = HashSet<String>()
+        var chip: String? = null
+        for (sbn in active) {
+            val n = sbn.notification
+            val ongoing = sbn.isOngoing || (n.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE) != 0
+            val important = runCatching { ranking.getRanking(sbn.key, r) && r.importance >= NotificationManager.IMPORTANCE_DEFAULT }.getOrDefault(true)
+            if (important && sbn.packageName != context.packageName && (n.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0) pkgs += sbn.packageName
+            if (samsungChip && ongoing && chip == null) {
+                val pkg = sbn.packageName
+                val e = n.extras
+                val text = (e.getCharSequence(android.app.Notification.EXTRA_TEXT) ?: "").toString()
+                val title = (e.getCharSequence(android.app.Notification.EXTRA_TITLE) ?: "").toString()
+                val live = pkg == "com.sec.android.app.clockpackage" && Regex("timer|stopwatch|stophorlosie|tydhouer", RegexOption.IGNORE_CASE).containsMatchIn(title) ||
+                    pkg == "com.samsung.android.app.smartcapture" && Regex("stop recording", RegexOption.IGNORE_CASE).containsMatchIn(title + " " + text) ||
+                    pkg.contains("voicenote") ||
+                    n.category == android.app.Notification.CATEGORY_CALL ||
+                    (n.category == android.app.Notification.CATEGORY_NAVIGATION && pkg != "com.samsung.android.app.smartcapture")
+                if (live) chip = Regex("""\d{1,2}:\d{2}(:\d{2})?""").find(text)?.value ?: "00:00"
+            }
+        }
+        return pkgs.size to chip
     }
 
     private fun extraIcons(): Int {
