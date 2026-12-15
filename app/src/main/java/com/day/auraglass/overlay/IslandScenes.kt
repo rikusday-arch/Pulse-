@@ -62,6 +62,9 @@ class IslandScenes(private val density: Float) {
     private val glowGlyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         maskFilter = android.graphics.BlurMaskFilter(7f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
     }
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(11f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
     private val glowFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         maskFilter = android.graphics.BlurMaskFilter(5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
     }
@@ -76,6 +79,14 @@ class IslandScenes(private val density: Float) {
         GlyphPainter.draw(c, g, x, y, size * 1.05f, glowGlyph)
         c.restoreToCount(s)
         glyph(c, g, x, y, size, color, alpha, scale = scale)
+    }
+
+    /** A soft breathing coloured glow, e.g. behind the charging bolt in the bubble. */
+    fun softHalo(c: Canvas, x: Float, y: Float, r: Float, color: Int, alpha: Float, t: Float) {
+        if (alpha <= 0.01f) return
+        halo.color = color
+        halo.alpha = a255(alpha * (0.3f + 0.2f * (0.5f + 0.5f * sin(t * 2.2f))))
+        c.drawCircle(x, y, r, halo)
     }
 
     private fun clipToPill(c: Canvas, cx: Float, cy: Float, w: Float, h: Float, r: Float): Int {
@@ -781,6 +792,10 @@ class IslandScenes(private val density: Float) {
         val low = level <= 0.2f
         val col = if (low) 0xFFFF5A52.toInt() else Color.WHITE
         val breathe = 0.5f + 0.5f * sin(t * 2.2f)
+        // Same design as before, with a stronger soft glow behind it.
+        halo.color = col
+        halo.alpha = a255(alpha * (0.22f + 0.18f * breathe))
+        c.drawCircle(wg.left, cy, wg.size * 0.42f, halo)
         if (a.variant == "wireless") {
             // Wireless: a thin level ring around the bolt, one quiet ripple off the coil.
             val rr = wg.size * 0.44f
@@ -795,18 +810,20 @@ class IslandScenes(private val density: Float) {
             c.drawCircle(wg.left, cy, rr, stroke)
             rect.set(wg.left - rr, cy - rr, wg.left + rr, cy + rr)
             glowFill.style = Paint.Style.STROKE
-            glowFill.strokeWidth = dp(3f)
+            glowFill.strokeWidth = dp(4f)
             glowFill.color = col
-            glowFill.alpha = a255(alpha * 0.45f)
+            glowFill.alpha = a255(alpha * (0.6f + 0.3f * breathe))
             c.drawArc(rect, -90f, 360f * level, false, glowFill)
             glowFill.style = Paint.Style.FILL
             stroke.color = col
             stroke.alpha = a255(alpha)
             c.drawArc(rect, -90f, 360f * level, false, stroke)
-            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.5f, Color.WHITE, alpha, glow = 0.35f + 0.25f * breathe)
+            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.5f, Color.WHITE, alpha, glow = 0.7f + 0.3f * breathe)
         } else {
             // Wired: just a crisp bolt with a soft breathing halo; the % sits on the right.
-            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.78f, col, alpha, glow = 0.45f + 0.35f * breathe,
+            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.78f, col, alpha, glow = 0.75f + 0.25f * breathe,
+                scale = 1f + 0.03f * breathe)
+            glowingGlyph(c, Glyph.BOLT, wg.left, cy, wg.size * 0.78f, col, alpha * 0.45f * breathe, glow = 1f,
                 scale = 1f + 0.03f * breathe)
         }
         c.restoreToCount(s)

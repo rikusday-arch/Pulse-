@@ -1428,6 +1428,7 @@ class IslandView(
             scenes.drawShield(c, bx, bubbleCy, br * 0.95f * pop, SystemClock.uptimeMillis() / 1000f, alpha)
             return
         }
+        if (s.kind == ActivityKind.CHARGING) scenes.softHalo(c, bx, bubbleCy, br * 0.55f, accent, alpha, SystemClock.uptimeMillis() / 1000f)
         if (fraction != null) {
             drawRing(c, bx, bubbleCy, br - dp(3.5f), fraction, accent, alpha)
             drawIconOrArt(c, s, bx, bubbleCy, br * 0.95f * pop, accent, alpha, round = true)

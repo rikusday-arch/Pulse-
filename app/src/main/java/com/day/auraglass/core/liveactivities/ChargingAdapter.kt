@@ -145,7 +145,11 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         // Shield only when charging is really held back: One UI says it's paused, the battery sits at
         // its limit, or the phone is plugged in but not charging with Protect battery on. While it is
         // still filling up (below the limit) it's a normal charge, even with Protect battery on.
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING && !nearLimit
+        // The real test: is current actually flowing INTO the battery? If it is, the phone is charging
+        // and is never shown as protected, whatever the setting or an old notice says.
+        val inMa = currentIntoBatteryMa()
+        val flowing = inMa >= (if (nearLimit) 500 else 250)
+        val charging = flowing || (status == BatteryManager.BATTERY_STATUS_CHARGING && !nearLimit)
         val protect = !charging && (BatteryProtect.active || nearLimit || holding && (protectSetting || BatteryProtect.mentioned))
         val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
         val eta = when {
@@ -177,6 +181,14 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
                 autoDismissAtElapsed = if (keep) null else showUntil,
             ),
         )
+    }
+
+    /** Signed charge current in mA (positive = into the battery), or Int.MIN_VALUE if unknown. */
+    private fun currentIntoBatteryMa(): Int {
+        val raw = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+        if (raw == Int.MIN_VALUE || raw == 0) return Int.MIN_VALUE
+        val ma = if (abs(raw) >= 20_000) raw / 1000 else raw
+        return ma
     }
 
     private fun measureWatts(i: Intent): Float {

@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.4**
 
 ### ✨ What's new in 5.1
 
@@ -22,6 +22,8 @@ Pulse turns the area around your front camera into a living black island that sh
 - **Battery protection fix**: the shield now only shows when charging is actually held back, not while the phone is still charging
 
 **5.1.1**: This update contains bug fixes.
+
+**5.1.4**: This update contains bug fixes.
 
 <details>
 <summary>Earlier updates</summary>
