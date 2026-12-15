@@ -883,7 +883,11 @@ class IslandView(
         frame.cameraY = g.cameraCenterY
         frame.cameraR = if (g.hasCutout) g.cameraRadius else -100f
         frame.time = ambientTime
-        frame.glow = if (config.glow <= 0.001f) 0f else if (idle) {
+        val ringIdle = idle && config.idleStyle == "RING"
+        frame.glow = if (config.glow <= 0.001f) 0f else if (ringIdle) {
+            // Camera ring: a black ring on a black status bar is invisible, so it gets a clear glow.
+            config.glow * (if (config.idleBreathing) 0.55f + 0.25f * sin(ambientTime * 1.4f) else 0.65f)
+        } else if (idle) {
             config.glow * (if (config.idleBreathing) 0.22f + 0.18f * sin(ambientTime * 1.4f) else 0.15f)
         } else {
             config.glow * (0.45f + 0.55f * morph + 0.5f * boost)
@@ -892,7 +896,7 @@ class IslandView(
         val energy = (abs(motion.width.velocity) / dp(1600f) + abs(motion.height.velocity) / dp(1100f) +
             abs(motion.bubbleOffset.velocity) / dp(900f) + abs(motion.stretch.value) / dp(26f) + motion.lift.value * 0.6f)
             .coerceIn(0f, 1f)
-        frame.rim = config.rim * energy * (if (previewMode) 1f else light.step())
+        frame.rim = config.rim * (if (ringIdle) max(energy, 0.45f) else energy) * (if (previewMode) 1f else light.step())
         frame.dispersion = config.dispersion * 2.2f
         frame.density = density
         frame.colorA = glowA

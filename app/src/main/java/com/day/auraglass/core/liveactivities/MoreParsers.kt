@@ -378,6 +378,9 @@ object RecordingParser : NotificationParser {
         val pkg = sbn.packageName.lowercase(Locale.US)
         val recorderApp = "voicenote" in pkg || "recorder" in pkg || "screenrecord" in pkg || "smartcapture" in pkg
         if (!recorderApp && !WORDS.containsMatchIn(t.all)) return null
+        // Standby notices ("Ready to record calls", "The recorder is connected") aren't recording.
+        if (Regex("""\bready\b|\bgereed\b|connected|waiting|standby|will record|tap to (start|record)""", CASE).containsMatchIn(t.all) &&
+            !Regex("""recording now|is recording|\b\d{1,2}:\d{2}\b""", CASE).containsMatchIn(t.all)) return null
         val n = sbn.notification
         val e = n.extras
         val paused = Regex("paused|gepouseer", CASE).containsMatchIn(t.all)

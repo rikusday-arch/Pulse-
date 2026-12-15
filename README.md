@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.4**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.5**
 
 ### ✨ What's new in 5.1
 
@@ -24,6 +24,8 @@ Pulse turns the area around your front camera into a living black island that sh
 **5.1.1**: This update contains bug fixes.
 
 **5.1.4**: This update contains bug fixes.
+
+**5.1.5**: This update contains bug fixes.
 
 <details>
 <summary>Earlier updates</summary>
