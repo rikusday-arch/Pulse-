@@ -45,6 +45,7 @@ import com.day.auraglass.core.Subscription
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
@@ -567,7 +568,9 @@ class IslandView(
             bubbleRoom = dp(4f) + compactH * 0.86f * k
             maxW = cap(bubbleRoom)
         }
-        val scale = config.widthScale.coerceAtLeast(1f)
+        // Per-activity width from Studio (Activities → the activity → Compact width).
+        val kindScale = (config.styles["w.${a.kind.name}"]?.toFloatOrNull() ?: 1f).coerceIn(0.7f, 1.5f)
+        val scale = config.widthScale.coerceAtLeast(1f) * kindScale
         // With bubbles beside it the group spreads into the free room, like iOS; alone it's as
         // wide as its content needs.
         val w = if (sharing) maxW else min(need * scale, maxW)
@@ -725,7 +728,8 @@ class IslandView(
             (eventKey != null && SystemClock.uptimeMillis() - eventStart < 4_200L) ||
             (state.primary?.kind == ActivityKind.LOCK && SystemClock.uptimeMillis() - unlockStart < 2_600L) ||
             SystemClock.uptimeMillis() < rollActiveUntil ||
-            SystemClock.uptimeMillis() < ambientBoostUntil || glowA != targetGlowA || glowB != targetGlowB
+            SystemClock.uptimeMillis() < ambientBoostUntil || glowA != targetGlowA || glowB != targetGlowB ||
+            swipePull != 0f || swipeTarget != 0f || SystemClock.uptimeMillis() - dropletAt < 700L
 
     private fun contentAnimating(): Boolean {
         if (state.mode == Mode.DORMANT || docked) return false
@@ -849,12 +853,16 @@ class IslandView(
         // Timer reached zero → the island shakes (decaying wobble), like iOS.
         val shakeT = (SystemClock.uptimeMillis() - shakeStart) / 1000f
         val shake = if (shakeT in 0f..0.9f) sin(shakeT * 46f) * dp(5f) * exp(-shakeT * 4.5f) else 0f
-        val cx = centerX() + shake
+        // Liquid swipe: the glass follows your finger, stretching toward it like a drop being pulled.
+        swipePull += (swipeTarget - swipePull) * (if (dragging) 0.45f else 0.16f)
+        if (abs(swipePull) < 0.3f && !dragging) swipePull = 0f
+        val pullOnMain = if (downOnBubble || downOnBubble2) 0f else swipePull
+        val cx = centerX() + shake + pullOnMain * 0.35f
         checkTimerFinished(now)
         val lift = 1f + 0.05f * motion.lift.value
         // Liquid: while the island races wider it thins (and vice versa), like a drop of mercury.
         val squash = (motion.width.velocity / dp(2600f)).coerceIn(-0.14f, 0.14f)
-        val w = max(motion.width.value, 0f) * lift * (1f + squash * 0.25f)
+        val w = max(motion.width.value, 0f) * lift * (1f + squash * 0.25f) + abs(pullOnMain) * 0.45f
         val h = max(motion.height.value + motion.stretch.value, 0f) * lift * (1f - squash * 0.55f)
         if (w < 1f || h < 1f) {
             mainRect.setEmpty()
@@ -866,9 +874,9 @@ class IslandView(
         val mainCy = top + h / 2f
         mainRect.set(cx - w / 2f, top, cx + w / 2f, top + h)
         bubbleDrawnR = max(motion.bubbleRadius.value, 0f)
-        bubbleCx = cx + motion.bubbleOffset.value
+        bubbleCx = cx + motion.bubbleOffset.value + (if (downOnBubble) swipePull else 0f)
         bubble2DrawnR = max(motion.bubble2Radius.value, 0f)
-        bubble2Cx = cx + motion.bubble2Offset.value
+        bubble2Cx = cx + motion.bubble2Offset.value + (if (downOnBubble2) swipePull else 0f)
         bubbleCy = g.compactCenterY
 
         val dock = motion.dock.value.coerceIn(0f, 1f)
@@ -893,7 +901,23 @@ class IslandView(
         // Liquid neck only while bubbles are splitting off / merging; at rest they sit cleanly apart.
         val split = (abs(motion.bubbleOffset.value - motion.bubbleOffset.target) + abs(motion.bubble2Offset.value - motion.bubble2Offset.target)) / dp(14f) +
             (abs(motion.bubbleOffset.velocity) + abs(motion.bubble2Offset.velocity)) / dp(500f)
-        frame.goo = dp(2f) + dp(15f) * split.coerceIn(0f, 1f)
+        // Mercury: a thick liquid bridge while things split, merge or are pulled.
+        val pulling = (abs(swipePull) / dp(14f)).coerceIn(0f, 1f)
+        frame.goo = dp(2f) + dp(12f) * max(split.coerceIn(0f, 1f), pulling * 0.8f)
+        // Swiping through activities: a droplet pulls away from the glass in the swipe direction,
+        // stretches on a liquid neck, snaps off and evaporates (only when that side is free).
+        val dt = (SystemClock.uptimeMillis() - dropletAt) / 1000f
+        if (dt in 0f..0.62f) {
+            val e = 1f - (1f - (dt / 0.62f)).let { it * it * it }
+            val dr = h * 0.30f * (1f - (dt / 0.62f).let { it * it })
+            val dx = dropletDir * (w / 2f * 0.62f + (w / 2f * 0.38f + dp(16f)) * e)
+            if (dropletDir < 0f && bubbleDrawnR < dp(2f)) {
+                frame.bubbleX = cx + dx; frame.bubbleY = mainCy; frame.bubbleR = dr
+            } else if (dropletDir > 0f && bubble2DrawnR < dp(2f)) {
+                frame.bubble2X = cx + dx; frame.bubble2Y = mainCy; frame.bubble2R = dr
+            }
+            frame.goo = max(frame.goo, dp(13f) * (1f - dt / 0.62f))
+        }
         frame.cameraX = cx
         frame.cameraY = g.cameraCenterY
         frame.cameraR = if (g.hasCutout) g.cameraRadius else -100f
@@ -921,6 +945,11 @@ class IslandView(
         frame.drawR = maxOf(cx + w / 2f, bubbleCx + bubbleDrawnR, bubble2Cx + bubble2DrawnR) + margin
         frame.drawT = max(0f, top - margin)
         frame.drawB = top + h + margin
+        // Open, the island floats: a soft shadow beneath it, so it lifts off light screens too.
+        if (morph > 0.02f) {
+            shadowPaint.alpha = (morph * 150f * dock).roundToInt()
+            canvas.drawRoundRect(cx - w / 2f + dp(6f), top + dp(10f), cx + w / 2f - dp(6f), top + h + dp(14f), r, r, shadowPaint)
+        }
         material.draw(canvas, frame)
 
         val p = state.primary
@@ -928,7 +957,8 @@ class IslandView(
         // Screen protection only dims; the blur belongs to the open/close morph alone.
         val compactAlpha = morphAlpha * protectFactor()
         if (p != null && compactAlpha > 0f) {
-            val blur = ((1f - morphAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(8f))
+            val mb = config.styles["mb"]?.toFloatOrNull() ?: 1f
+            val blur = (((1f - morphAlpha) * dp(10f)) + ((1f - motion.swap.value.coerceIn(0f, 1f)) * dp(4f))) * mb
             withBlur(canvas, compactNode, blur) { c ->
                 val z = 1f + morph * 0.35f              // content swells with the island as it opens
                 val sv = c.save()
@@ -1089,7 +1119,55 @@ class IslandView(
         c.scale(0.86f + 0.14f * sw, 0.86f + 0.14f * sw, cx, cy)
         drawCompactInner(c, a, cx, cy, w, compactH, alpha, now)
         c.restoreToCount(save)
+        // New content: a thin streak of light glides across the glass once, like a fresh reflection.
+        if (false && sw in 0.04f..0.985f && alphaIn > 0.3f && !mainRect.isEmpty) {   // shine on swap: removed (5.5)
+            val p = ((sw - 0.04f) / 0.94f).coerceIn(0f, 1f)
+            val band = compactH * 1.4f
+            val x = mainRect.left - band + (mainRect.width() + band * 2f) * p
+            glintPaint.shader = android.graphics.LinearGradient(x - band, 0f, x + band, 0f,
+                intArrayOf(0x00FFFFFF, 0x59FFFFFF, 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
+            glintPaint.alpha = (alphaIn * 255 * (1f - p * 0.6f)).roundToInt()
+            val rr = mainRect.height() / 2f
+            c.drawRoundRect(mainRect, rr, rr, glintPaint)
+        }
     }
+
+    private val glintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var swipeTarget = 0f
+    private var swipePull = 0f
+    private var dropletAt = 0L
+    private var dropletDir = 0f
+
+    /** Plays the liquid "pulling apart" when swiping to the next activity. */
+    private fun liquidDroplet(dir: Float) {
+        dropletDir = dir
+        dropletAt = SystemClock.uptimeMillis()
+        scheduleFrame()
+    }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        maskFilter = android.graphics.BlurMaskFilter(18f * context.resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val iconGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        maskFilter = android.graphics.BlurMaskFilter(3.5f * context.resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tileRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /** A glass icon tile (gradient tint, lit rim) behind an expanded activity's icon. */
+    private fun drawTile(c: Canvas, l: Float, t: Float, size: Float, color: Int, alpha: Float) {
+        val col = if (config.colorful) color else Color.WHITE
+        val rad = size * 0.27f
+        tilePaint.shader = android.graphics.LinearGradient(l, t, l + size, t + size,
+            intArrayOf(withA(col, 0.30f * alpha), withA(col, 0.12f * alpha)), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(l, t, l + size, t + size, rad, rad, tilePaint)
+        tileRim.strokeWidth = dp(1f)
+        tileRim.shader = android.graphics.LinearGradient(0f, t, 0f, t + size,
+            intArrayOf(withA(Color.WHITE, 0.30f * alpha), withA(col, 0.08f * alpha)), null, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRoundRect(l + dp(0.5f), t + dp(0.5f), l + size - dp(0.5f), t + size - dp(0.5f), rad, rad, tileRim)
+    }
+
+    private fun withA(c: Int, a: Float) = Color.argb((255 * a.coerceIn(0f, 1f)).roundToInt(), Color.red(c), Color.green(c), Color.blue(c))
 
     private fun drawCompactInner(c: Canvas, a: LiveActivity, cx: Float, cy: Float, w: Float, compactH: Float, alpha: Float, now: Long) {
         // With bubbles beside it the pill is slim: content hugs the lens and the ends a bit closer.
@@ -1241,11 +1319,19 @@ class IslandView(
             val paused = a.compactTrailing == "Paused"
             val k = if (paused) 0.55f else if (style("recording", "pulse") == "solid") 1f else 0.75f + 0.25f * kotlin.math.sin(t * 4.2f)
             val dx = leftX + icon / 2f
-            fillPaint.color = 0xFFFF3B30.toInt()
-            fillPaint.alpha = (alpha * 90 * k).roundToInt()
-            c.drawCircle(dx, cy, icon * 0.48f, fillPaint)
+            iconGlow.color = 0xFFFF3B30.toInt()
+            iconGlow.alpha = (alpha * 160 * k).roundToInt()
+            c.drawCircle(dx, cy, icon * 0.36f, iconGlow)
+            // A glossy red lens: lit at the top-left, deep red at the edge, with a tiny highlight.
+            val rr = icon * 0.3f * (0.92f + 0.08f * k)
+            fillPaint.shader = android.graphics.RadialGradient(dx - rr * 0.35f, cy - rr * 0.4f, rr * 1.5f,
+                intArrayOf(0xFFFF8A80.toInt(), 0xFFFF3B30.toInt(), 0xFFB3140C.toInt()), floatArrayOf(0f, 0.5f, 1f), android.graphics.Shader.TileMode.CLAMP)
             fillPaint.alpha = (alpha * 255 * (if (paused) 0.6f else 1f)).roundToInt()
-            c.drawCircle(dx, cy, icon * 0.3f * (0.92f + 0.08f * k), fillPaint)
+            c.drawCircle(dx, cy, rr, fillPaint)
+            fillPaint.shader = null
+            fillPaint.color = Color.WHITE
+            fillPaint.alpha = (alpha * 150).roundToInt()
+            c.drawCircle(dx - rr * 0.35f, cy - rr * 0.4f, rr * 0.22f, fillPaint)
             val tr = trailingFor(a, now)
             if (tr.isNotBlank()) {
                 compactPaint.color = Color.WHITE
@@ -1482,10 +1568,7 @@ class IslandView(
         // ── Header: artwork · title/subtitle · live value
         val art = artSize
         if (a.art == null || a.artStyle == ArtStyle.ICON) {
-            fillPaint.shader = null
-            fillPaint.color = if (config.colorful) accent else Color.WHITE
-            fillPaint.alpha = (alpha * (if (config.colorful) 46 else 26)).roundToInt()
-            c.drawRoundRect(left, y, left + art, y + art, dp(15f), dp(15f), fillPaint)
+            drawTile(c, left, y, art, accent, alpha)
             val tNow = SystemClock.uptimeMillis() / 1000f
             when {
                 a.kind == ActivityKind.WORKOUT && a.variant.isNotEmpty() ->
@@ -1600,7 +1683,12 @@ class IslandView(
                     GlyphPainter.draw(c, action.glyph, bx, cy, dp(26f), iconPaint)
                 } else {
                     val big = action.key == "play" || action.key == "pause"
-                    GlyphPainter.draw(c, action.glyph, bx, cy, dp(if (big) 40f else 30f), iconPaint)
+                    // Frosted glass button behind each control.
+                    fillPaint.shader = null
+                    fillPaint.color = Color.WHITE
+                    fillPaint.alpha = (alpha * (if (action.key == pressedKey) 46 else 26)).roundToInt()
+                    c.drawCircle(bx, cy, dp(if (big) 27f else 23f), fillPaint)
+                    GlyphPainter.draw(c, action.glyph, bx, cy, dp(if (big) 34f else 24f), iconPaint)
                 }
                 c.restoreToCount(bs)
                 if (interactive) hits += ActionHit(RectF(bx - spacing / 2f, cy - rowH / 2f, bx + spacing / 2f, cy + rowH / 2f), action)
@@ -1698,7 +1786,18 @@ class IslandView(
                 c.drawRoundRect(left - ext, y - h / 2f, right + ext, y + h / 2f, h / 2f, h / 2f, fillPaint)
                 fillPaint.alpha = (al * 255).roundToInt()
                 val fx = left - ext + (right - left + 2f * ext) * f
-                if (fx - (left - ext) > h) c.drawRoundRect(left - ext, y - h / 2f, fx, y + h / 2f, h / 2f, h / 2f, fillPaint)
+                if (fx - (left - ext) > h) {
+                    // Glowing progress: soft light under the fill and a bright head.
+                    glowBar(c, left - ext, y - h / 2f, fx, h, h / 2f, Color.WHITE, al * 1.4f)
+                    fillPaint.alpha = (al * 255).roundToInt()
+                    c.drawRoundRect(left - ext, y - h / 2f, fx, y + h / 2f, h / 2f, h / 2f, fillPaint)
+                    glowPaint.style = Paint.Style.FILL
+                    glowPaint.color = Color.WHITE
+                    glowPaint.alpha = (al * 230).roundToInt()
+                    c.drawCircle(fx - h / 2f, y, h * (if (scrubbing) 1.1f else 1.5f), glowPaint)
+                    fillPaint.alpha = (al * 255).roundToInt()
+                    c.drawCircle(fx - h / 2f, y, h * 0.62f, fillPaint)
+                }
                 val pos = (f * seek.durationMs).toLong()
                 smallPaint.color = Color.WHITE
                 smallPaint.alpha = (al * (if (scrubbing) 0xE0 else 0x80)).roundToInt()
@@ -1914,7 +2013,16 @@ class IslandView(
             val fr = left + (right - left) * shown.coerceIn(0f, 1f)
             fillPaint.color = if (done) Color.WHITE else Color.WHITE
             fillPaint.alpha = a255
-            if (fr - left > h) c.drawRoundRect(left, y - h / 2f, fr, y + h / 2f, h / 2f, h / 2f, fillPaint)
+            if (fr - left > h) {
+                val keepA = fillPaint.alpha
+                glowBar(c, left, y - h / 2f, fr, h, h / 2f, fillPaint.color, alpha * 1.4f)
+                fillPaint.alpha = keepA
+                c.drawRoundRect(left, y - h / 2f, fr, y + h / 2f, h / 2f, h / 2f, fillPaint)
+                glowPaint.style = Paint.Style.FILL
+                glowPaint.color = fillPaint.color
+                glowPaint.alpha = (alpha * 220).roundToInt()
+                c.drawCircle(fr - h / 2f, y, h * 1.2f, glowPaint)
+            }
             if (!done && fr - left > dp(20f)) {
                 // Sheen gliding through the filled part.
                 val ph = (t % 1.8f) / 1.8f
@@ -2140,11 +2248,42 @@ class IslandView(
                 c.drawBitmap(art, null, dst, bitmapPaint)
                 c.restoreToCount(save)
             }
+            // Fine light rim on artwork, like a lens edge.
+            if (a.artStyle != ArtStyle.ICON) {
+                tileRim.shader = null
+                tileRim.strokeWidth = dp(0.8f)
+                tileRim.color = Color.WHITE
+                tileRim.alpha = (alpha * 38).roundToInt()
+                val rad = if (round) size / 2f else size * 0.24f
+                c.drawRoundRect(dst, rad, rad, tileRim)
+            }
         } else {
-            iconPaint.color = tint
-            iconPaint.alpha = a255
-            GlyphPainter.draw(c, a.glyph, cx, cy, size, iconPaint)
+            // Glyphs glow softly in their own colour beneath, for depth.
+            iconGlow.color = tint
+            iconGlow.alpha = (alpha * (if (tint == Color.WHITE) 110 else 210)).roundToInt()
+            GlyphPainter.draw(c, a.glyph, cx, cy, size, iconGlow)
+            premiumGlyph(c, a.glyph, cx, cy, size, tint, alpha)
         }
+    }
+
+    /**
+     * Pulse's icon finish: the glyph is lit from above (bright, almost white at the top, its own
+     * colour below), sits on a soft glow, and gets a fine dark edge so it stays crisp on the glass.
+     */
+    private fun premiumGlyph(c: Canvas, g: Glyph, cx: Float, cy: Float, size: Float, tint: Int, alpha: Float) {
+        val white = tint == Color.WHITE
+        val top = if (white) Color.WHITE else blendC(tint, Color.WHITE, 0.55f)
+        val bottom = if (white) 0xFFB9C0CE.toInt() else blendC(tint, Color.BLACK, 0.08f)
+        iconPaint.shader = android.graphics.LinearGradient(0f, cy - size / 2f, 0f, cy + size / 2f, top, bottom, android.graphics.Shader.TileMode.CLAMP)
+        iconPaint.color = Color.WHITE
+        iconPaint.alpha = (alpha * 255).roundToInt()
+        GlyphPainter.draw(c, g, cx, cy, size, iconPaint)
+        iconPaint.shader = null
+    }
+
+    private fun blendC(a: Int, b: Int, t: Float): Int {
+        val u = 1f - t
+        return Color.rgb((Color.red(a) * u + Color.red(b) * t).roundToInt(), (Color.green(a) * u + Color.green(b) * t).roundToInt(), (Color.blue(a) * u + Color.blue(b) * t).roundToInt())
     }
 
     /**
@@ -2250,6 +2389,16 @@ class IslandView(
         strokePaint.color = col
         strokePaint.alpha = (alpha * 255).roundToInt()
         c.drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, sweep, false, strokePaint)
+        if (sweep > 4f) {
+            // Bright head on the ring's leading end.
+            val ang = Math.toRadians((sweep - 90f).toDouble())
+            val hx = cx + radius * cos(ang).toFloat()
+            val hy = cy + radius * sin(ang).toFloat()
+            glowPaint.style = Paint.Style.FILL
+            glowPaint.color = col
+            glowPaint.alpha = (alpha * 220).roundToInt()
+            c.drawCircle(hx, hy, dp(2.6f), glowPaint)
+        }
     }
 
     /** Progress is always light: white glass with a soft glow. Only red (low battery, recording) stays. */
@@ -2298,6 +2447,22 @@ class IslandView(
             fillPaint.color = progressColor(color)
             fillPaint.alpha = (alpha * 255).roundToInt()
             c.drawRoundRect(l, t, end, t + h, rad, rad, fillPaint)
+            // A soft sheen travels along the filled part, and the leading edge glows.
+            if (end - l > h * 3f) {
+                val sv = c.save()
+                c.clipRect(l, t - h, end, t + h * 2f)
+                val span = (end - l)
+                val px = l + ((SystemClock.uptimeMillis() % 2400L) / 2400f) * (span + h * 12f) - h * 6f
+                glintPaint.shader = android.graphics.LinearGradient(px - h * 6f, 0f, px + h * 6f, 0f,
+                    intArrayOf(0x00000000, 0x30000000, 0x00000000), null, android.graphics.Shader.TileMode.CLAMP)
+                glintPaint.alpha = (alpha * 255).roundToInt()
+                c.drawRoundRect(l, t, end, t + h, rad, rad, glintPaint)
+                c.restoreToCount(sv)
+            }
+            glowPaint.style = Paint.Style.FILL
+            glowPaint.color = progressColor(color)
+            glowPaint.alpha = (alpha * 200).roundToInt()
+            c.drawCircle(end - rad, t + h / 2f, h * 1.3f, glowPaint)
             if (Season.current() == Season.Theme.CHRISTMAS && end - l > h * 2f) {
                 // Candy cane: red stripes sliding along the filled part.
                 val sv = c.save()
@@ -2337,6 +2502,11 @@ class IslandView(
     private fun accentOf(a: LiveActivity, urgent: Boolean): Int {
         val low = (a.batteryLevel ?: 1f) <= 0.2f
         if (urgent) return ORANGE
+        // A colour picked for this activity in Studio wins (low battery still turns red).
+        config.styles["c.${a.kind.name}"]?.let { hex ->
+            if (!(low && (a.kind == ActivityKind.CHARGING || a.batteryLevel != null)))
+                runCatching { return Color.parseColor(hex) }
+        }
         if (a.kind == ActivityKind.RECORDING) return RED
         if (!config.colorful) return when {
             (a.kind == ActivityKind.CHARGING || a.batteryLevel != null) && low -> RED
@@ -2785,13 +2955,21 @@ class IslandView(
     }
 
     override fun onHorizontalDrag(dx: Float, x0: Float, y0: Float) {
-        val seek = downSeek ?: return
+        val seek = downSeek
+        if (seek == null) {
+            // Rubber band: follows the finger, harder the further you pull.
+            val lim = dp(14f)
+            swipeTarget = lim * kotlin.math.tanh(dx / (lim * 2.2f))
+            scheduleFrame()
+            return
+        }
         scrubFraction = ((x0 + dx - seek.rect.left) / seek.rect.width()).coerceIn(0f, 1f)
         scheduleFrame()
     }
 
     override fun onHorizontalRelease(dx: Float, vx: Float, x0: Float, y0: Float) {
         dragging = false
+        swipeTarget = 0f
         scheduleFrame()
         val seek = downSeek
         if (seek != null) {
@@ -2807,6 +2985,7 @@ class IslandView(
         }
         if (downOnBubble && dx > dp(20f)) {             // left bubble swiped in toward the pill
             haptics.click()
+            liquidDroplet(-1f)
             orchestrator.swapWithBubble()
             return
         }
@@ -2817,6 +2996,7 @@ class IslandView(
         }
         if (abs(dx) > dp(36f) || abs(vx) > dp(700f)) {
             haptics.tick()
+            liquidDroplet(if (dx < 0f) -1f else 1f)
             orchestrator.cycle(if (dx < 0f) 1 else -1)
         }
     }
@@ -2829,6 +3009,7 @@ class IslandView(
             orchestrator.collapse()
         }
         motion.stretch.target = 0f
+        swipeTarget = 0f
         scrubFraction = -1f
         downSeek = null
         scheduleFrame()

@@ -28,6 +28,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.day.auraglass.CrashGuard
+import com.day.auraglass.core.graphics.Glyph as G
 import com.day.auraglass.LiveIsland
 import com.day.auraglass.core.Subscription
 import com.day.auraglass.core.orchestrator.ActivityKind
@@ -47,14 +48,13 @@ import kotlin.math.roundToInt
  */
 class MainActivity : Activity() {
 
-    private val white70 = 0xB3FFFFFF.toInt()
-    private val white45 = 0x73FFFFFF
+    private val white70 = Ui.WHITE70
+    private val white45 = Ui.WHITE45
     private val green = 0xFF30D158.toInt()
     private val amber = 0xFFFFB340.toInt()
-    // Monochrome, Apple-style: white buttons with black text, green switches.
-    private val accent = 0xFFFFFFFF.toInt()
-    private val accentInk = 0xFF000000.toInt()
-    private val switchOn = 0xFF34C759.toInt()
+    // Midnight glass: one confident blue for buttons, switches and sliders.
+    private val accent = Ui.BLUE
+    private val accentInk = Color.WHITE
 
     private val preview = ActivityOrchestrator().apply {
         rankOf = { k -> AuraSettings.config.value.ranks[k] ?: k.defaultRank }
@@ -125,6 +125,9 @@ class MainActivity : Activity() {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apk)))
             }.onFailure { Toast.makeText(this, "Couldn't open the download", Toast.LENGTH_SHORT).show() }
         })
+        if (info.video.startsWith("http")) c.addView(pill("▶  Watch the video", filled = false) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.video))) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
         updateSlot.addView(c)
     }
 
@@ -153,8 +156,9 @@ class MainActivity : Activity() {
     private var currentPage = 0
 
     private fun buildUi() {
-        val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
-        aurora = AuroraView(this).also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Ui.BG_BOTTOM) }
+        // Drawn once (no per-frame shader), so scrolling stays smooth.
+        root.addView(MidnightBackground(this), FrameLayout.LayoutParams(-1, -1))
 
         fun page(vararg views: () -> View?): ScrollView {
             val content = LinearLayout(this).apply {
@@ -173,32 +177,32 @@ class MainActivity : Activity() {
             }
         }
         val crash = CrashGuard.read(this)
-        pages += page({ crash?.let { crashBanner(it) } }, { updateSlot }, { hero() }, { mirrorCard() }, { setupCard() })
-        pages += page({ sectionHeader("Style", "Shape, motion and glass — watch the island change live.") }, { miniMirror() }, { customizeCard() }, { glassCard() })
-        pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { stylesCard() }, { watchCard() }, { priorityCard() })
-        pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of One UI.") }, { behaviourCard() }, { appsCard() }, { feedbackCard() }, {
-            text("Pulse ${versionName()}", 12f, white45).apply {
-                gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, dp(18f))
-                var taps = 0
-                setOnClickListener {
-                    taps++
-                    if (taps >= 5) { taps = 0; showDiagnostics() }
-                }
-            }
-        })
+        pages += page({ crash?.let { crashBanner(it) } }, { updateSlot }, { hero() }, { statusCard() }, { statTiles() },
+            { videoCard() }, { mirrorCard() }, { setupCard() }, { shortcutsCard() })
+        pages += page({ sectionHeader("Customize", "Shape the island to your taste.") }, { miniMirror() },
+            { sectionLabel("Island") }, { islandNavCard() }, { sectionLabel("Display") }, { customizeCard() })
+        pages += page({ sectionHeader("Activities", "Turn activities on, and make each one yours.") }, { activeCard() },
+            { sectionLabel("All activities") }, { activitiesListCard() }, { sectionLabel("Galaxy Watch") }, { watchCard() })
+        pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of your phone.") },
+            { sectionLabel("Behaviour") }, { behaviourCard() }, { sectionLabel("Performance") }, { qualityCard() },
+            { sectionLabel("Apps") }, { appsCard() }, { sectionLabel("Help") }, { feedbackCard() }, { sectionLabel("About") }, { aboutCard() })
         pages.forEachIndexed { i, pg ->
             pg.visibility = if (i == 0) View.VISIBLE else View.GONE
             root.addView(pg, FrameLayout.LayoutParams(-1, -1))
         }
 
+        rootFrame = root
         val nav = buildTabBar()
-        root.addView(nav, FrameLayout.LayoutParams(-1, dp(66f), Gravity.BOTTOM).apply {
-            setMargins(dp(18f), 0, dp(18f), dp(14f))
+        navBar = nav
+        root.addView(nav, FrameLayout.LayoutParams(-1, dp(64f), Gravity.BOTTOM).apply {
+            setMargins(dp(40f), 0, dp(40f), dp(14f))
         })
 
         // Android 15 draws edge-to-edge: keep content clear of the status and navigation bars.
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            insetTop = bars.top
+            insetBottom = bars.bottom
             pageContents.forEach { it.setPadding(dp(16f), bars.top + dp(12f), dp(16f), bars.bottom + dp(110f)) }
             (nav.layoutParams as FrameLayout.LayoutParams).bottomMargin = bars.bottom + dp(12f)
             nav.requestLayout()
@@ -220,8 +224,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4f), dp(6f), dp(4f), dp(2f))
         }
-        col.addView(text(title, 34f, Color.WHITE, weight = 700).apply { letterSpacing = -0.02f })
-        col.addView(text(sub, 14f, white70))
+        col.addView(text(title, 34f, Color.WHITE, weight = 700).apply { letterSpacing = -0.025f })
+        col.addView(text(sub, 14f, white70).apply { setPadding(0, dp(2f), 0, dp(4f)) })
+        Motion.enter(col, cardIndex++)
         return col
     }
 
@@ -244,38 +249,46 @@ class MainActivity : Activity() {
         return c
     }
 
-    /** Floating Liquid Glass tab bar: a soft pill springs between tabs. */
+    private val tabIcons = ArrayList<TabIcon>()
+
+    /** Floating glass tab bar with drawn icons; a blue-lit pill springs between tabs. */
     private fun buildTabBar(): View {
-        val bar = GlassCard(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            radius = dp(33f).toFloat()
-            tint = 0x8C05060A.toInt()
-            elevation = dp(8f).toFloat()
-        }
-        val frame = FrameLayout(this)
-        val indicator = View(this).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(26f).toFloat()
-                setColor(0x2EFFFFFF)
+        val bar = FrameLayout(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xF0161D33.toInt(), 0xF00B1020.toInt())).apply {
+                cornerRadius = dp(33f).toFloat()
                 setStroke(dp(1f), 0x26FFFFFF)
+            }
+            elevation = dp(10f).toFloat()
+        }
+        val indicator = View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x553D7BFF, 0x332453E8)).apply {
+                cornerRadius = dp(26f).toFloat()
+                setStroke(dp(1f), 0x553D7BFF)
             }
         }
         tabIndicator = indicator
-        frame.addView(indicator, FrameLayout.LayoutParams(0, -1).apply { setMargins(0, dp(7f), 0, dp(7f)) })
+        bar.addView(indicator, FrameLayout.LayoutParams(0, -1).apply { setMargins(0, dp(7f), 0, dp(7f)) })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Home", "Style", "Activities", "Settings").forEachIndexed { i, name ->
-            val t = text(name, 13.5f, if (i == 0) Color.WHITE else white45, weight = if (i == 0) 700 else 500).apply {
-                gravity = Gravity.CENTER
+        val arts = listOf<(android.graphics.Canvas, Float, Float, Float, android.graphics.Paint) -> Unit>(
+            { c, x, y, sz, p -> TabArt.home(c, x, y, sz, p) },
+            { c, x, y, sz, p -> TabArt.sparkle(c, x, y, sz, p) },
+            { c, x, y, sz, p -> TabArt.grid(c, x, y, sz, p) },
+            { c, x, y, sz, p -> TabArt.gear(c, x, y, sz, p) },
+        )
+        val names = listOf("Home", "Style", "Activities", "Settings")
+        arts.forEachIndexed { i, art ->
+            val icon = TabIcon(this, art).apply {
+                active = if (i == 0) 1f else 0f
+                contentDescription = names[i]
                 isClickable = true
                 setOnClickListener { showPage(i) }
             }
-            Motion.pressable(t)
-            tabLabels += t
-            row.addView(t, LinearLayout.LayoutParams(0, -1, 1f))
+            Motion.pressable(icon)
+            tabIcons += icon
+            row.addView(icon, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        frame.addView(row, FrameLayout.LayoutParams(-1, -1))
-        bar.addView(frame, LinearLayout.LayoutParams(-1, -1))
-        frame.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        bar.addView(row, FrameLayout.LayoutParams(-1, -1))
+        bar.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val w = v.width / 4
             val lp = indicator.layoutParams as FrameLayout.LayoutParams
             if (lp.width != w - dp(12f)) {
@@ -306,13 +319,19 @@ class MainActivity : Activity() {
         pageContents[index].let { content -> for (i in 0 until content.childCount) Motion.enter(content.getChildAt(i), i) }
         // Tab pill springs over with a little overshoot; labels cross-fade weight and colour.
         val w = (tabIndicator?.parent as? View)?.width?.div(4) ?: 0
+        tabIndicator?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         tabIndicator?.animate()?.translationX((index * w).toFloat())?.setDuration(620L)?.setInterpolator(Motion.spring)?.start()
         tabIndicator?.animate()?.scaleY(0.86f)?.setDuration(90L)?.withEndAction {
             tabIndicator?.animate()?.scaleY(1f)?.setDuration(500L)?.setInterpolator(Motion.spring)?.start()
         }?.start()
-        tabLabels.forEachIndexed { i, t ->
-            t.setTextColor(if (i == index) Color.WHITE else white45)
-            t.typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, if (i == index) 700 else 500, false)
+        tabIcons.forEachIndexed { i, t ->
+            val from = t.active
+            val to = if (i == index) 1f else 0f
+            android.animation.ValueAnimator.ofFloat(from, to).apply {
+                duration = 380L
+                addUpdateListener { t.active = it.animatedValue as Float }
+                start()
+            }
         }
         currentPage = index
     }
@@ -417,6 +436,19 @@ class MainActivity : Activity() {
         return c
     }
 
+    /** "Watch what's new": the release video, linked remotely from update.json. */
+    private fun videoCard(): View? {
+        // Built into this version; update.json can point a later version at its own video.
+        val url = Updates.video(this)?.takeIf { it != WHATS_NEW_VIDEO && !it.isNullOrBlank() && Updates.videoIsNewer(this) } ?: WHATS_NEW_VIDEO
+        val c = card(null, null)
+        val r = row(IconTile(this, G.PLAY, Ui.C_RED, 40f), "Watch what's new in Pulse 5.5",
+            "See everything this update brings in a short video.", null)
+        r.setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
+        Motion.pressable(r)
+        c.addView(r)
+        return c
+    }
+
     private fun hero(): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -425,14 +457,14 @@ class MainActivity : Activity() {
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(text("Pulse", 36f, Color.WHITE, weight = 700).apply { letterSpacing = -0.02f })
-        col.addView(text("Liquid Glass Dynamic Island", 14f, white70))
+        col.addView(text("Dynamic Island for Android", 14f, white70))
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
 
         val chip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12f), dp(8f), dp(14f), dp(8f))
-            background = glass(0x66000000)
+            background = GradientDrawable().apply { cornerRadius = dp(20f).toFloat(); setColor(0x1AFFFFFF); setStroke(dp(1f), 0x29FFFFFF) }
         }
         val dot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(amber) } }
         chip.addView(dot, LinearLayout.LayoutParams(dp(9f), dp(9f)).apply { rightMargin = dp(8f) })
@@ -450,6 +482,7 @@ class MainActivity : Activity() {
         val live = Permissions.accessibilityEnabled(this)
         (statusDot?.background as? GradientDrawable)?.setColor(if (live) green else amber)
         statusText?.text = if (live) "Island live" else "Finish setup"
+        renderStatusCard()
     }
 
     private fun mirrorCard(): View {
@@ -617,11 +650,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(9f), 0, dp(9f))
         }
-        val badge = text(if (done) "✓" else "$n", 14f, Color.WHITE, weight = 700).apply {
+        val badge = if (done) IconTile(this, G.CHECK, Ui.C_GREEN, 32f) else text("$n", 14f, Color.WHITE, weight = 700).apply {
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (done) green else 0x26FFFFFF) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF); setStroke(dp(1f), 0x33FFFFFF) }
+            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f))
         }
-        row.addView(badge, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { rightMargin = dp(12f) })
+        row.addView(badge, LinearLayout.LayoutParams(if (done) -2 else dp(32f), if (done) -2 else dp(32f)).apply { rightMargin = dp(12f) })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(text(title, 15f, Color.WHITE, weight = 600))
         col.addView(text(body, 12.5f, white70))
@@ -631,7 +665,7 @@ class MainActivity : Activity() {
     }
 
     private fun customizeCard(): View {
-        val c = card("Customize", "Make the island yours. Everything saves instantly and stays saved.")
+        val c = card(null, null)
         val cfg = AuraSettings.config.value
 
         c.addView(toggle("Always-on island", "A permanent black pill around the camera, like iPhone. Tap it for quick controls (flashlight, sound, screenshot, lock), hold it to open Studio.", cfg.alwaysOn) { on ->
@@ -647,63 +681,18 @@ class MainActivity : Activity() {
             AuraSettings.update { it.copy(idleBreathing = on) }
         })
 
-        c.addView(label("Idle shape"))
-        val shapes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val shapeChips = HashMap<String, TextView>()
-        listOf("PILL" to "Pill", "RING" to "Camera ring").forEach { (key, name) ->
-            val chip = pill(name, filled = cfg.idleStyle == key) {
-                AuraSettings.update { it.copy(idleStyle = key) }
-                shapeChips.forEach { (k, v) -> stylePill(v, k == key) }
-                showcase?.pauseFor(6_000L)
-                preview.removeWhere { it.id.startsWith(DemoScenarios.PREFIX) }
-                updateAutoChip()
-            }
-            shapeChips[key] = chip
-            shapes.addView(chip, gap())
-        }
-        c.addView(shapes)
+        c.addView(text("Idle shape", 13f, white70, weight = 600).apply { setPadding(dp(2f), dp(10f), 0, dp(8f)) })
+        c.addView(Segmented(this, listOf("PILL" to "Pill", "RING" to "Camera ring"), cfg.idleStyle) { key ->
+            AuraSettings.update { it.copy(idleStyle = key) }
+            showcase?.pauseFor(6_000L)
+            preview.removeWhere { it.id.startsWith(DemoScenarios.PREFIX) }
+            updateAutoChip()
+        }, LinearLayout.LayoutParams(-1, -2))
 
-        c.addView(label("Glow theme"))
-        val themes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val themeChips = HashMap<String, TextView>()
-        IslandThemes.names.forEach { (key, name) ->
-            val chip = pill(name, filled = false) {
-                AuraSettings.update { it.copy(theme = key) }
-                themeChips.forEach { (k, v) -> styleTheme(v, k, k == key) }
-            }
-            styleTheme(chip, key, cfg.theme == key)
-            themeChips[key] = chip
-            themes.addView(chip, gap())
-        }
-        c.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(themes) })
-
-        c.addView(label("Shape & motion"))
-        c.addView(slider("Island width", cfg.widthScale, 0.8f, 1.4f) { v -> AuraSettings.update { it.copy(widthScale = v) } })
-        c.addView(slider("Island height", cfg.pillScale, 0.85f, 1.25f) { v -> AuraSettings.update { it.copy(pillScale = v) } })
-        c.addView(slider("Roundness", cfg.roundness, 0.4f, 1f) { v -> AuraSettings.update { it.copy(roundness = v) } })
-        c.addView(slider("Animation speed", cfg.speed, 0.6f, 1.6f, format = { v -> String.format("%.1f×", v) }) { v -> AuraSettings.update { it.copy(speed = v) } })
-
-        c.addView(label("Fine-tune position (your real island)"))
-        val dpFmt: (Float) -> String = { v -> "${if (v > 0) "+" else ""}${v.roundToInt()} dp" }
-        c.addView(slider("Left ↔ right", cfg.offsetX, -20f, 20f, format = dpFmt) { v -> AuraSettings.update { it.copy(offsetX = v) } })
-        c.addView(slider("Up ↕ down", cfg.offsetY, -15f, 15f, format = dpFmt) { v -> AuraSettings.update { it.copy(offsetY = v) } })
-
-        c.addView(pill("Reset customization", filled = false) {
-            val d = AuraConfig()
-            AuraSettings.update {
-                it.copy(alwaysOn = d.alwaysOn, idleStyle = d.idleStyle, idleBreathing = d.idleBreathing, theme = d.theme,
-                    widthScale = d.widthScale, pillScale = d.pillScale, roundness = d.roundness, speed = d.speed,
-                    offsetX = d.offsetX, offsetY = d.offsetY)
-            }
-            recreate()
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10f) })
         return c
     }
 
-    private fun label(s: String) = text(s.uppercase(), 11.5f, white45, weight = 700).apply {
-        letterSpacing = 0.08f
-        setPadding(0, dp(14f), 0, dp(8f))
-    }
+    private fun label(s: String) = sectionLabel(s)
 
     private fun styleTheme(v: TextView, key: String, selected: Boolean) {
         val pair = IslandThemes.colors(key)
@@ -759,6 +748,7 @@ class MainActivity : Activity() {
         val c = card("Priority", "Higher wins the main pill. Urgent moments jump the queue on their own.")
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         priorityBox = box
+        lastPriorityKey = ""
         c.addView(box)
         c.addView(pill("Reset order", filled = false) {
             AuraSettings.update { it.copy(ranks = AuraConfig.defaultRanks()) }
@@ -781,15 +771,15 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(44f)
             }
-            row.addView(text("${i + 1}", 13f, white45), LinearLayout.LayoutParams(dp(26f), -2))
-            row.addView(text(kind.label, 14f, if (enabled) Color.WHITE else white45), LinearLayout.LayoutParams(0, -2, 1f))
+            row.minimumHeight = dp(54f)
+            row.addView(text("${i + 1}", 12f, white45, weight = 600).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(20f), -2))
+            val (g, col) = kindIcon(kind)
+            row.addView(IconTile(this, g, col, 32f).apply { alpha = if (enabled) 1f else 0.45f }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8f) })
+            row.addView(text(kind.label, 14f, if (enabled) Color.WHITE else white45, weight = 500), LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(arrow("↑", i > 0) { swapRanks(kind, ordered.getOrNull(i - 1)) })
             row.addView(arrow("↓", i < ordered.lastIndex) { swapRanks(kind, ordered.getOrNull(i + 1)) })
-            row.addView(Switch(this).apply {
-                isChecked = enabled
-                setOnCheckedChangeListener { _, on ->
-                    AuraSettings.update { c -> c.copy(disabledKinds = if (on) c.disabledKinds - kind else c.disabledKinds + kind) }
-                }
+            row.addView(PulseSwitch(this, enabled) { on ->
+                AuraSettings.update { c -> c.copy(disabledKinds = if (on) c.disabledKinds - kind else c.disabledKinds + kind) }
             })
             box.addView(row)
         }
@@ -838,23 +828,19 @@ class MainActivity : Activity() {
                 (cal.get(java.util.Calendar.MONTH) == java.util.Calendar.DECEMBER && cal.get(java.util.Calendar.DAY_OF_MONTH) >= 20) ||
                     cal.get(java.util.Calendar.MONTH) == java.util.Calendar.JANUARY && cal.get(java.util.Calendar.DAY_OF_MONTH) <= 2
             }
+        val icons = mapOf(
+            "lock" to (G.LOCK to Ui.C_SILVER), "charging" to (G.BOLT to Ui.C_GREEN), "media" to (G.MUSIC to Ui.C_PINK),
+            "timer" to (G.TIMER to Ui.C_ORANGE), "recording" to (G.MIC to Ui.C_RED), "workout" to (G.RUN to Ui.C_GREEN),
+            "holiday" to (G.SPARK to Ui.C_YELLOW), "oled" to (G.MOON to Ui.C_INDIGO),
+        )
         for ((key, label, options) in STYLE_OPTIONS) {
             if (key == "holiday" && !holidayVisible) continue
-            c.addView(text(label, 14f, Color.WHITE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val (g, col) = icons[key] ?: (G.SPARK to Ui.C_SILVER)
+            c.addView(row(IconTile(this, g, col), label, null, null).apply { minimumHeight = dp(48f); setPadding(0, dp(10f), 0, dp(6f)) })
             val current = cfg.styles[key] ?: options.first().first
-            val pills = ArrayList<TextView>()
-            options.forEach { (value, name) ->
-                lateinit var p: TextView
-                p = pill(name, filled = value == current) {
-                    AuraSettings.update { it.copy(styles = it.styles + (key to value)) }
-                    // Re-style the row in place.
-                    pills.forEachIndexed { i, v -> restylePill(v, options[i].first == value) }
-                }
-                pills += p
-                row.addView(p, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f); topMargin = dp(6f) })
-            }
-            c.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            c.addView(Segmented(this, options, current) { value ->
+                AuraSettings.update { it.copy(styles = it.styles + (key to value)) }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6f) })
         }
         return c
     }
@@ -885,7 +871,7 @@ class MainActivity : Activity() {
             val apps = try {
                 val pm = packageManager
                 pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.ResolveInfoFlags.of(0L))
-                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                    .map { Triple(it.activityInfo.packageName, it.loadLabel(pm).toString(), runCatching { it.loadIcon(pm) }.getOrNull()) }
                     .distinctBy { it.first }
                     .filter { it.first != packageName }
                     .sortedBy { it.second.lowercase() }
@@ -895,13 +881,493 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 box.removeAllViews()
-                apps.forEach { (pkg, label) ->
-                    box.addView(toggle(label, null, pkg in AuraSettings.config.value.hiddenApps) { on ->
+                apps.forEach { (pkg, label, ic) ->
+                    val iv = android.widget.ImageView(this).apply { setImageDrawable(ic); layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)) }
+                    box.addView(toggle(label, null, pkg in AuraSettings.config.value.hiddenApps, icon = iv) { on ->
                         AuraSettings.update { c -> c.copy(hiddenApps = if (on) c.hiddenApps + pkg else c.hiddenApps - pkg) }
                     })
                 }
             }
         }.start()
+    }
+
+
+    // ═════════════════════════════════════════════════════════════════
+    //  Drill-down pages (pushed over the tabs, with a back button)
+    // ═════════════════════════════════════════════════════════════════
+    private var rootFrame: FrameLayout? = null
+    private var navBar: View? = null
+    private val stack = ArrayList<View>()
+    private var insetTop = 0
+    private var insetBottom = 0
+
+    override fun onBackPressed() {
+        if (stack.isNotEmpty()) popPage() else super.onBackPressed()
+    }
+
+    private fun pushPage(title: String, sub: String, vararg views: () -> View?) {
+        val root = rootFrame ?: return
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), insetTop + dp(8f), dp(16f), insetBottom + dp(40f))
+            clipChildren = false
+        }
+        val back = TextView(this).apply {
+            text = "‹"
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, dp(2f), dp(3f))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x1FFFFFFF); setStroke(dp(1f), 0x29FFFFFF) }
+            setOnClickListener { popPage() }
+            contentDescription = "Back"
+        }
+        Motion.pressable(back)
+        content.addView(back, LinearLayout.LayoutParams(dp(42f), dp(42f)).apply { bottomMargin = dp(10f) })
+        content.addView(sectionHeader(title, sub))
+        views.forEach { make -> make()?.let { content.addView(it) } }
+        val page = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(Ui.BG_BOTTOM)
+            addView(content)
+        }
+        val bg = FrameLayout(this).apply {
+            addView(MidnightBackground(this@MainActivity), FrameLayout.LayoutParams(-1, -1))
+            addView(page, FrameLayout.LayoutParams(-1, -1))
+            isClickable = true
+            elevation = dp(16f).toFloat()
+        }
+        page.setBackgroundColor(Color.TRANSPARENT)
+        root.addView(bg, FrameLayout.LayoutParams(-1, -1))
+        stack += bg
+        bg.translationX = resources.displayMetrics.widthPixels.toFloat()
+        bg.animate().translationX(0f).setDuration(520L).setInterpolator(Motion.soft).start()
+        (stack.getOrNull(stack.size - 2) ?: pages.getOrNull(currentPage))?.animate()?.translationX(-dp(60f).toFloat())?.alpha(0.6f)?.setDuration(420L)?.start()
+        navBar?.animate()?.translationY(dp(120f).toFloat())?.setDuration(300L)?.start()
+        bg.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    private fun popPage() {
+        val top = stack.removeLastOrNull() ?: return
+        top.animate().translationX(resources.displayMetrics.widthPixels.toFloat()).setDuration(320L)
+            .withEndAction { rootFrame?.removeView(top) }.start()
+        (stack.lastOrNull() ?: pages.getOrNull(currentPage))?.animate()?.translationX(0f)?.alpha(1f)?.setDuration(420L)?.setInterpolator(Motion.soft)?.start()
+        if (stack.isEmpty()) {
+            navBar?.animate()?.translationY(0f)?.setDuration(420L)?.setInterpolator(Motion.soft)?.start()
+            // Put the demo back in the mirrors (an activity page shows just its own sample).
+            preview.removeWhere { it.id.startsWith(DemoScenarios.PREFIX) }
+            DemoScenarios.load(this, preview, scenario ?: DemoScenario.SPLIT)
+        }
+    }
+
+    /** A row that opens a page: icon tile, title, description and a chevron. */
+    private fun navRow(glyph: G, color: Int, title: String, body: String?, open: () -> Unit): View {
+        val chev = text("›", 22f, white45).apply { setPadding(dp(4f), 0, 0, dp(2f)) }
+        val r = row(IconTile(this, glyph, color), title, body, chev)
+        r.isClickable = true
+        r.background = RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null, GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(14f).toFloat() })
+        r.setOnClickListener { open() }
+        return r
+    }
+
+    private fun divider() = View(this).apply { setBackgroundColor(0x14FFFFFF) }.also {
+        it.layoutParams = LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(52f) }
+    }
+
+    // ── Home ───────────────────────────────────────────────────────────
+    private var statusTitle: TextView? = null
+    private var statusBody: TextView? = null
+    private var statusTile: FrameLayout? = null
+
+    private fun statusCard(): View {
+        val c = card(null, null)
+        val tileBox = FrameLayout(this)
+        statusTile = tileBox
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(tileBox, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(12f) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text("ISLAND STATUS", 11f, white45, weight = 700).apply { letterSpacing = 0.12f })
+        statusTitle = text("", 19f, Color.WHITE, weight = 700).also { col.addView(it) }
+        statusBody = text("", 12.5f, white70).also { col.addView(it) }
+        top.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(top)
+        renderStatusCard()
+        return c
+    }
+
+    private fun renderStatusCard() {
+        val a11y = Permissions.accessibilityEnabled(this)
+        val notif = Permissions.notificationAccess(this)
+        val bat = Permissions.batteryUnrestricted(this)
+        val n = listOf(a11y, notif, bat).count { it }
+        statusTile?.let { box ->
+            box.removeAllViews()
+            box.addView(IconTile(this, if (n == 3) G.SHIELD else G.TUNE, if (n == 3) Ui.C_GREEN else Ui.C_ORANGE, 46f))
+        }
+        statusTitle?.text = if (n == 3) "Island connected" else "Finish setup"
+        statusBody?.text = (if (a11y) "✓ Island  " else "✗ Island  ") + (if (notif) "✓ Notifications  " else "✗ Notifications  ") +
+            (if (bat) "✓ Battery" else "✗ Battery") + "   ·   $n of 3"
+    }
+
+    private fun statTiles(): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2) }
+        fun tile(label: String, value: String, glyph: G, color: Int): View {
+            val c = card(null, null)
+            (c.layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(text(label.uppercase(), 10.5f, white45, weight = 700).apply { letterSpacing = 0.1f }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(IconTile(this, glyph, color, 26f))
+            c.addView(head)
+            c.addView(text(value, 26f, Color.WHITE, weight = 700).apply { letterSpacing = -0.02f })
+            return c
+        }
+        val cfg = AuraSettings.config.value
+        val on = ActivityKind.entries.count { it !in cfg.disabledKinds }
+        row.addView(tile("Activities", "$on / ${ActivityKind.entries.size}", G.SPARK, Ui.C_PURPLE), LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6f); topMargin = dp(12f) })
+        row.addView(tile("Version", versionName().substringBefore('-'), G.DOWNLOAD, Ui.C_BLUE), LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6f); topMargin = dp(12f) })
+        return row
+    }
+
+    private fun shortcutsCard(): View {
+        val c = card(null, null)
+        c.addView(navRow(G.SPARK, Ui.C_PURPLE, "Customize", "Size, motion, glass and colour") { showPage(1) })
+        c.addView(divider())
+        c.addView(navRow(G.TUNE, Ui.C_GREEN, "Activities", "Turn activities on and style each one") { showPage(2) })
+        c.addView(divider())
+        c.addView(navRow(G.BELL, Ui.C_ORANGE, "Settings", "Behaviour, apps and help") { showPage(3) })
+        return c
+    }
+
+    // ── Customize ──────────────────────────────────────────────────────
+    private fun islandNavCard(): View {
+        val c = card(null, null)
+        c.addView(navRow(G.TUNE, Ui.C_BLUE, "Size, shape & position", "Width, height, roundness and placement") { pushSizePage() })
+        c.addView(divider())
+        c.addView(navRow(G.SPARK, Ui.C_PURPLE, "Animation physics", "Presets, springs, speed and motion blur") { pushPhysicsPage() })
+        c.addView(divider())
+        c.addView(navRow(G.SHIELD, Ui.C_CYAN, "Liquid Glass", "Edge light, inner glow and colour split") { pushPage("Liquid Glass", "Pure black like iPhone; the glass shows in motion.", { miniMirror() }, { glassCard() }) })
+        c.addView(divider())
+        c.addView(navRow(G.PEN, Ui.C_PINK, "Glow theme", "The colour of the island's glow") { pushPage("Glow theme", "Pick the light that glows inside the island.", { miniMirror() }, { themeCard() }) })
+        return c
+    }
+
+    private fun pushSizePage() {
+        pushPage("Island size", "Dimensions, shape and position — watch it change live.", { miniMirror() }, {
+            val c = card(null, null)
+            val cfg = AuraSettings.config.value
+            c.addView(sectionLabel("Size"))
+            c.addView(slider("Width", cfg.widthScale, 0.8f, 1.4f) { v -> AuraSettings.update { it.copy(widthScale = v) } })
+            c.addView(slider("Height", cfg.pillScale, 0.85f, 1.25f) { v -> AuraSettings.update { it.copy(pillScale = v) } })
+            c.addView(sectionLabel("Shape"))
+            c.addView(slider("Roundness", cfg.roundness, 0.4f, 1f) { v -> AuraSettings.update { it.copy(roundness = v) } })
+            c.addView(sectionLabel("Position (your real island)"))
+            val dpFmt: (Float) -> String = { v -> "${if (v > 0) "+" else ""}${v.roundToInt()} dp" }
+            c.addView(slider("Horizontal (X)", cfg.offsetX, -20f, 20f, format = dpFmt) { v -> AuraSettings.update { it.copy(offsetX = v) } })
+            c.addView(slider("Vertical (Y)", cfg.offsetY, -15f, 15f, format = dpFmt) { v -> AuraSettings.update { it.copy(offsetY = v) } })
+            c.addView(pill("Reset size & position", filled = false) {
+                val d = AuraConfig()
+                AuraSettings.update { it.copy(widthScale = d.widthScale, pillScale = d.pillScale, roundness = d.roundness, offsetX = d.offsetX, offsetY = d.offsetY) }
+                popPage()
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14f) })
+            c
+        })
+    }
+
+    private fun pushPhysicsPage() {
+        pushPage("Animation physics", "Springs, speed and motion blur.", { miniMirror() }, {
+            val c = card(null, null)
+            val cfg = AuraSettings.config.value
+            c.addView(sectionLabel("Presets"))
+            val presets = mapOf("ios" to (0.35f to 1.0f), "default" to (0.5f to 1.0f), "snappy" to (0.2f to 1.35f), "bouncy" to (0.85f to 0.9f))
+            val current = presets.entries.firstOrNull { (_, v) -> kotlin.math.abs(v.first - cfg.bounciness) < 0.02f && kotlin.math.abs(v.second - cfg.speed) < 0.02f }?.key ?: ""
+            c.addView(Segmented(this, listOf("ios" to "iOS", "default" to "Default", "snappy" to "Snappy", "bouncy" to "Bouncy"), current) { k ->
+                val (b, sp) = presets.getValue(k)
+                AuraSettings.update { it.copy(bounciness = b, speed = sp) }
+                popPage(); pushPhysicsPage()
+            })
+            c.addView(sectionLabel("Springs"))
+            c.addView(slider("Bounciness", cfg.bounciness, 0f, 1f) { v -> AuraSettings.update { it.copy(bounciness = v) } })
+            c.addView(slider("Speed", cfg.speed, 0.6f, 1.6f, format = { v -> String.format("%.2f×", v) }) { v -> AuraSettings.update { it.copy(speed = v) } })
+            c.addView(sectionLabel("Motion blur"))
+            val mb = cfg.styles["mb"]?.toFloatOrNull() ?: 1f
+            c.addView(toggle("Motion blur", "Content streaks softly while the island morphs — cinematic feel", mb > 0f, icon = IconTile(this, G.SPARK, Ui.C_CYAN)) { on ->
+                AuraSettings.update { it.copy(styles = it.styles + ("mb" to if (on) "1" else "0")) }
+            })
+            c.addView(slider("Blur intensity", mb.coerceAtLeast(0f), 0f, 2f, format = { v -> String.format("%.2f", v) }) { v ->
+                AuraSettings.update { it.copy(styles = it.styles + ("mb" to String.format(java.util.Locale.US, "%.2f", v))) }
+            })
+            c
+        })
+    }
+
+    private fun themeCard(): View {
+        val c = card(null, null)
+        val cfg = AuraSettings.config.value
+        val themes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val themeChips = HashMap<String, TextView>()
+        IslandThemes.names.forEach { (key, name) ->
+            val chip = pill(name, filled = false) {
+                AuraSettings.update { it.copy(theme = key) }
+                themeChips.forEach { (k, v) -> styleTheme(v, k, k == key) }
+            }
+            styleTheme(chip, key, cfg.theme == key)
+            themeChips[key] = chip
+            themes.addView(chip, gap())
+        }
+        c.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(themes) })
+        return c
+    }
+
+    // ── Activities ─────────────────────────────────────────────────────
+    private var activeLabel: TextView? = null
+    private var activeBar: View? = null
+
+    private fun activeCard(): View {
+        val c = card(null, null)
+        c.addView(text("ACTIVE", 11f, white45, weight = 700).apply { letterSpacing = 0.12f })
+        activeLabel = text("", 26f, Color.WHITE, weight = 700).also { c.addView(it) }
+        val track = FrameLayout(this).apply { background = GradientDrawable().apply { cornerRadius = dp(3f).toFloat(); setColor(0x1FFFFFFF) } }
+        val fill = View(this).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.BLUE_DEEP, Ui.C_CYAN)).apply { cornerRadius = dp(3f).toFloat() } }
+        track.addView(fill, FrameLayout.LayoutParams(0, -1))
+        activeBar = fill
+        c.addView(track, LinearLayout.LayoutParams(-1, dp(5f)).apply { topMargin = dp(10f) })
+        track.post { renderActive() }
+        subscriptions += AuraSettings.config.observe { safely { renderActive() } }
+        return c
+    }
+
+    private fun renderActive() {
+        val cfg = AuraSettings.config.value
+        val total = ActivityKind.entries.size
+        val on = ActivityKind.entries.count { it !in cfg.disabledKinds }
+        activeLabel?.text = "$on / $total"
+        val bar = activeBar ?: return
+        val w = (bar.parent as? View)?.width ?: return
+        val lp = bar.layoutParams
+        lp.width = (w * on / total.toFloat()).roundToInt()
+        bar.layoutParams = lp
+    }
+
+    private fun describe(k: ActivityKind): String = when (k) {
+        ActivityKind.INCOMING_CALL -> "Caller photo and name, answer or decline"
+        ActivityKind.ACTIVE_CALL -> "Call timer, mute and speaker"
+        ActivityKind.LOCK -> "Lock and unlock animations"
+        ActivityKind.ALARM -> "Ringing alarm with snooze"
+        ActivityKind.CAST -> "Smart View, hotspot and Live Translate"
+        ActivityKind.POWERSHARE -> "Sharing battery with your watch or buds"
+        ActivityKind.PAYMENT -> "Tap-to-pay confirmations"
+        ActivityKind.NOTIFICATION -> "Messages with reply and actions"
+        ActivityKind.SYSTEM_EVENT -> "Ringer, Bluetooth, screenshots and heat"
+        ActivityKind.FLASHLIGHT -> "Flashlight with brightness"
+        ActivityKind.RECORDING -> "Screen and voice recording time"
+        ActivityKind.NAVIGATION -> "Turn-by-turn from Google Maps and Waze"
+        ActivityKind.RIDESHARE -> "Driver, car and arrival time"
+        ActivityKind.FLIGHT -> "Boarding, gate and flight status"
+        ActivityKind.TIMER -> "Timers and stopwatch, live"
+        ActivityKind.SPORTS -> "Live scores"
+        ActivityKind.DELIVERY -> "Food delivery progress"
+        ActivityKind.WORKOUT -> "Workouts and watch summaries"
+        ActivityKind.APPLIANCE -> "Washer, dryer and SmartThings"
+        ActivityKind.DOWNLOAD -> "Downloads, installs and uploads"
+        ActivityKind.MEDIA -> "Now playing with controls"
+        ActivityKind.CHARGING -> "Charging speed, time to full and protection"
+        else -> "Live activity"
+    }
+
+    private fun activitiesListCard(): View {
+        val c = card(null, null)
+        val cfg = AuraSettings.config.value
+        val ordered = ActivityKind.entries.sortedByDescending { cfg.ranks[it] ?: it.defaultRank }
+        ordered.forEachIndexed { i, kind ->
+            if (i > 0) c.addView(divider())
+            val (g, col) = kindIcon(kind)
+            val sw = PulseSwitch(this, kind !in cfg.disabledKinds) { on ->
+                AuraSettings.update { cc -> cc.copy(disabledKinds = if (on) cc.disabledKinds - kind else cc.disabledKinds + kind) }
+            }
+            val trail = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            trail.addView(sw)
+            trail.addView(text("›", 22f, white45).apply { setPadding(dp(8f), 0, 0, dp(2f)) })
+            val r = row(IconTile(this, g, col), kind.label, describe(kind), trail)
+            r.isClickable = true
+            r.setOnClickListener { pushKindPage(kind) }
+            c.addView(r)
+        }
+        c.addView(pill("Full priority order", filled = false) {
+            pushPage("Priority", "Higher wins the main pill. Urgent moments jump the queue.", { priorityCard() })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+        return c
+    }
+
+    /** Which "Customise activities" look belongs to which activity. */
+    private fun styleKeyFor(k: ActivityKind): String? = when (k) {
+        ActivityKind.LOCK -> "lock"
+        ActivityKind.CHARGING -> "charging"
+        ActivityKind.MEDIA -> "media"
+        ActivityKind.TIMER -> "timer"
+        ActivityKind.RECORDING -> "recording"
+        ActivityKind.WORKOUT -> "workout"
+        else -> null
+    }
+
+    private fun sampleFor(k: ActivityKind): com.day.auraglass.core.orchestrator.LiveActivity {
+        val o = preview
+        return when (k) {
+            ActivityKind.MEDIA -> DemoScenarios.media(this, o)
+            ActivityKind.RIDESHARE -> DemoScenarios.ride()
+            ActivityKind.DELIVERY -> DemoScenarios.delivery()
+            ActivityKind.SPORTS -> DemoScenarios.sports()
+            ActivityKind.TIMER -> DemoScenarios.timer(o, 5 * 60_000L)
+            ActivityKind.CHARGING -> DemoScenarios.charging()
+            ActivityKind.APPLIANCE -> DemoScenarios.washer()
+            ActivityKind.INCOMING_CALL -> DemoScenarios.call(o, true)
+            ActivityKind.ACTIVE_CALL -> DemoScenarios.call(o, false)
+            ActivityKind.NAVIGATION -> DemoScenarios.nav()
+            ActivityKind.WORKOUT -> DemoScenarios.workout()
+            ActivityKind.FLIGHT -> DemoScenarios.flight()
+            else -> {
+                val (g, _) = kindIcon(k)
+                com.day.auraglass.core.orchestrator.LiveActivity(
+                    id = DemoScenarios.PREFIX + "kind-" + k.name, kind = k, glyph = g, title = k.label,
+                    subtitle = describe(k), compactTrailing = when (k) {
+                        ActivityKind.RECORDING -> "00:42"; ActivityKind.DOWNLOAD -> "64%"; ActivityKind.FLASHLIGHT -> "On"
+                        ActivityKind.ALARM -> "07:00"; ActivityKind.NOTIFICATION -> "New"; else -> ""
+                    },
+                    progress = if (k == ActivityKind.DOWNLOAD) 0.64f else null,
+                )
+            }
+        }
+    }
+
+    private fun pushKindPage(kind: ActivityKind) {
+        val cfg = AuraSettings.config.value
+        // The live preview shows this activity.
+        showcase?.stop(); updateAutoChip()
+        preview.removeWhere { true }
+        val sample = runCatching { sampleFor(kind) }.getOrNull()
+        sample?.let { preview.upsert(it) }
+        pushPage(kind.label, describe(kind), {
+            val c = card(null, null)
+            c.addView(sectionLabel("Live preview"))
+            val phone = FrameLayout(this).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF26346B.toInt(), 0xFF101A3A.toInt(), 0xFF070B18.toInt())).apply { cornerRadius = dp(22f).toFloat() }
+                clipToOutline = true
+            }
+            runCatching { phone.addView(IslandView(this, preview, previewMode = true), FrameLayout.LayoutParams(-1, -1)) }
+            c.addView(phone, LinearLayout.LayoutParams(-1, dp(220f)))
+            c.addView(Segmented(this, listOf("compact" to "Compact", "expanded" to "Expanded"), "compact") { m ->
+                if (m == "expanded") sample?.let { preview.expand(it.id) } else preview.collapse()
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+            c
+        }, {
+            val c = card(null, null)
+            c.addView(sectionLabel("General"))
+            c.addView(toggle("Enable activity", "Allow it to appear in the island", kind !in cfg.disabledKinds, icon = kindIcon(kind).let { (g, col) -> IconTile(this, g, col) }) { on ->
+                AuraSettings.update { cc -> cc.copy(disabledKinds = if (on) cc.disabledKinds - kind else cc.disabledKinds + kind) }
+            })
+            val w = cfg.styles["w.${kind.name}"]?.toFloatOrNull() ?: 1f
+            c.addView(slider("Compact width", w, 0.8f, 1.3f, format = { v -> "${(v * 100).roundToInt()}%" }) { v ->
+                AuraSettings.update { it.copy(styles = it.styles + ("w.${kind.name}" to String.format(java.util.Locale.US, "%.2f", v))) }
+            })
+            styleKeyFor(kind)?.let { key ->
+                STYLE_OPTIONS.firstOrNull { it.first == key }?.let { (_, _, options) ->
+                    c.addView(sectionLabel("Style"))
+                    c.addView(Segmented(this, options, cfg.styles[key] ?: options.first().first) { value ->
+                        AuraSettings.update { it.copy(styles = it.styles + (key to value)) }
+                    })
+                }
+            }
+            c.addView(sectionLabel("Colour"))
+            c.addView(colourRow(kind))
+            c.addView(sectionLabel("Behaviour & priority"))
+            val ae = cfg.styles["ae.${kind.name}"]?.let { it == "on" } ?: cfg.autoExpand
+            c.addView(toggle("Auto expand", "Open big for a moment when it starts", ae, icon = IconTile(this, G.PLUS, Ui.C_ORANGE)) { on ->
+                AuraSettings.update { it.copy(styles = it.styles + ("ae.${kind.name}" to if (on) "on" else "off")) }
+            })
+            val base = kind.defaultRank
+            val levels = listOf("low" to "Low", "default" to "Default", "high" to "High", "top" to "Highest")
+            val cur = cfg.ranks[kind] ?: base
+            val level = when {
+                cur <= base - 20 -> "low"; cur >= 98 -> "top"; cur > base -> "high"; else -> "default"
+            }
+            c.addView(text("Priority level", 13f, white70, weight = 600).apply { setPadding(dp(2f), dp(12f), 0, dp(8f)) })
+            c.addView(Segmented(this, levels, level) { l ->
+                val r = when (l) { "low" -> (base - 30).coerceAtLeast(1); "high" -> (base + 15).coerceAtMost(97); "top" -> 98; else -> base }
+                AuraSettings.update { it.copy(ranks = it.ranks + (kind to r)) }
+            })
+            c
+        })
+    }
+
+    private fun colourRow(kind: ActivityKind): View {
+        val key = "c.${kind.name}"
+        val current = AuraSettings.config.value.styles[key]
+        val colours = listOf<String?>(null, "#FFFFFF", "#5AC8FF", "#3D7BFF", "#7C7CFF", "#B57BFF", "#FF5C8A", "#FF5A52", "#FFA23A", "#FFD64A", "#3FD878", "#5FE0CF")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val dots = ArrayList<View>()
+        fun styleDot(v: View, hex: String?, sel: Boolean) {
+            v.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (hex == null) {
+                    colors = intArrayOf(0xFF5AC8FF.toInt(), 0xFFB57BFF.toInt(), 0xFFFF5C8A.toInt()); gradientType = GradientDrawable.SWEEP_GRADIENT
+                } else setColor(Color.parseColor(hex))
+                setStroke(if (sel) dp(3f) else dp(1f), if (sel) Color.WHITE else 0x33FFFFFF)
+            }
+            v.scaleX = if (sel) 1.12f else 1f; v.scaleY = v.scaleX
+        }
+        colours.forEach { hex ->
+            val v = View(this)
+            styleDot(v, hex, hex == current)
+            v.setOnClickListener {
+                AuraSettings.update { it.copy(styles = if (hex == null) it.styles - key else it.styles + (key to hex)) }
+                colours.forEachIndexed { i, h -> styleDot(dots[i], h, h == hex) }
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+            dots += v
+            row.addView(v, LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { rightMargin = dp(10f) })
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(4f), 0, dp(4f))
+            clipToPadding = false
+            addView(row)
+        }
+    }
+
+    // ── Settings ───────────────────────────────────────────────────────
+    private fun qualityCard(): View {
+        val c = card(null, null)
+        val cfg = AuraSettings.config.value
+        val profiles = mapOf(
+            "performance" to Triple(0f, 0f, 0f),
+            "balanced" to Triple(AuraConfig().rim, AuraConfig().glow, AuraConfig().dispersion),
+            "quality" to Triple(1f, 0.7f, 0.6f),
+        )
+        val current = profiles.entries.firstOrNull { (_, t) ->
+            kotlin.math.abs(t.first - cfg.rim) < 0.02f && kotlin.math.abs(t.second - cfg.glow) < 0.02f && kotlin.math.abs(t.third - cfg.dispersion) < 0.02f
+        }?.key ?: ""
+        c.addView(row(IconTile(this, G.BOLT, Ui.C_GREEN), "Quality profile",
+            "Performance: flat and lightest on battery. Balanced: the signature look. Quality: brighter glass and colour split.", null))
+        c.addView(Segmented(this, listOf("performance" to "Performance", "balanced" to "Balanced", "quality" to "Quality"), current) { k ->
+            val (r, g, d) = profiles.getValue(k)
+            AuraSettings.update { it.copy(rim = r, glow = g, dispersion = d, idleBreathing = if (k == "performance") false else it.idleBreathing) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) })
+        return c
+    }
+
+    private fun aboutCard(): View {
+        val c = card(null, null)
+        val v = navRow(G.DOWNLOAD, Ui.C_BLUE, "Version", "Pulse ${versionName()}") {}
+        var taps = 0
+        v.setOnClickListener { taps++; if (taps >= 5) { taps = 0; showDiagnostics() } }
+        c.addView(v)
+        c.addView(divider())
+        c.addView(navRow(G.SHIELD, Ui.C_GREEN, "Privacy", "Everything happens on your phone. Nothing is collected or sent.") {})
+        c.addView(divider())
+        c.addView(navRow(G.HEART, Ui.C_PINK, "Made by Rikus Day", "github.com/rikusday-arch/Pulse-") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/rikusday-arch/Pulse-"))) }
+        })
+        return c
     }
 
     // ── Glass widgets ──────────────────────────────────────────────────
@@ -912,16 +1378,96 @@ class MainActivity : Activity() {
     }
 
     private fun card(title: String?, subtitle: String?): LinearLayout {
-        val c = GlassCard(this).apply {
+        val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            tint = 0xB80E0F12.toInt()     // solid graphite card, like iOS grouped lists
-            setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) }
+            background = Ui.card(this@MainActivity)
+            setPadding(dp(16f), dp(16f), dp(16f), dp(14f))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) }
         }
-        if (title != null) c.addView(text(title, 19f, Color.WHITE, weight = 700))
-        if (subtitle != null) c.addView(text(subtitle, 13f, white70).apply { setPadding(0, dp(4f), 0, dp(8f)) })
+        if (title != null) c.addView(text(title, 18f, Color.WHITE, weight = 700).apply { letterSpacing = -0.01f })
+        if (subtitle != null) c.addView(text(subtitle, 13f, white70).apply { setPadding(0, dp(4f), 0, dp(6f)); setLineSpacing(0f, 1.08f) })
         Motion.enter(c, cardIndex++)
         return c
+    }
+
+    /** "| ISLAND": a small blue bar and spaced capitals, like the section labels in iOS Settings. */
+    private fun sectionLabel(s: String): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2f), dp(18f), 0, dp(8f))
+        }
+        row.addView(View(this).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(2f).toFloat(); setColor(Ui.BLUE) }
+        }, LinearLayout.LayoutParams(dp(3f), dp(13f)).apply { rightMargin = dp(8f) })
+        row.addView(text(s.uppercase(), 11.5f, white45, weight = 700).apply { letterSpacing = 0.12f })
+        return row
+    }
+
+    /** Icon tile for a setting, picked from its name so every row has its own. */
+    private fun iconFor(title: String): Pair<com.day.auraglass.core.graphics.Glyph, Int> {
+        val t = title.lowercase()
+        return when {
+            "always-on" in t -> G.SPARK to Ui.C_BLUE
+            "colour" in t || "color" in t -> G.PEN to Ui.C_PINK
+            "auto-expand" in t -> G.PLUS to Ui.C_ORANGE
+            "breathing" in t -> G.HEART to Ui.C_RED
+            "haptic" in t -> G.VIBRATE to Ui.C_PURPLE
+            "full-screen" in t -> G.CAST to Ui.C_CYAN
+            "status icons" in t -> G.TUNE to Ui.C_MINT
+            "lock screen" in t -> G.LOCK to Ui.C_INDIGO
+            "lock icon" in t -> G.LOCK to Ui.C_SILVER
+            "unlock" in t -> G.SHIELD to Ui.C_GREEN
+            "beat" in t || "waveform" in t -> G.MUSIC to Ui.C_PINK
+            "tap outside" in t -> G.CLOSE to Ui.C_ORANGE
+            "bluetooth" in t -> G.BLUETOOTH to Ui.C_BLUE
+            "charging" in t -> G.BOLT to Ui.C_GREEN
+            else -> G.SPARK to Ui.C_SILVER
+        }
+    }
+
+    private fun kindIcon(k: ActivityKind): Pair<com.day.auraglass.core.graphics.Glyph, Int> {
+        return when (k) {
+            ActivityKind.INCOMING_CALL, ActivityKind.ACTIVE_CALL -> G.PHONE to Ui.C_GREEN
+            ActivityKind.LOCK -> G.LOCK to Ui.C_SILVER
+            ActivityKind.ALARM -> G.BELL to Ui.C_ORANGE
+            ActivityKind.CAST -> G.CAST to Ui.C_BLUE
+            ActivityKind.POWERSHARE -> G.BOLT to Ui.C_MINT
+            ActivityKind.PAYMENT -> G.CARD to Ui.C_BLUE
+            ActivityKind.NOTIFICATION -> G.CHAT to Ui.C_GREEN
+            ActivityKind.SYSTEM_EVENT -> G.BELL to Ui.C_PURPLE
+            ActivityKind.FLASHLIGHT -> G.FLASHLIGHT to Ui.C_YELLOW
+            ActivityKind.RECORDING -> G.MIC to Ui.C_RED
+            ActivityKind.NAVIGATION -> G.NAV to Ui.C_BLUE
+            ActivityKind.RIDESHARE -> G.CAR to Ui.C_CYAN
+            ActivityKind.FLIGHT -> G.PLANE to Ui.C_INDIGO
+            ActivityKind.TIMER -> G.TIMER to Ui.C_ORANGE
+            ActivityKind.SPORTS -> G.BALL to Ui.C_GREEN
+            ActivityKind.DELIVERY -> G.BAG to Ui.C_YELLOW
+            ActivityKind.WORKOUT -> G.RUN to Ui.C_GREEN
+            ActivityKind.APPLIANCE -> G.WASHER to Ui.C_MINT
+            ActivityKind.DOWNLOAD -> G.DOWNLOAD to Ui.C_BLUE
+            ActivityKind.MEDIA -> G.MUSIC to Ui.C_PINK
+            ActivityKind.CHARGING -> G.BOLT to Ui.C_GREEN
+            else -> G.SPARK to Ui.C_SILVER
+        }
+    }
+
+    /** One settings row: icon tile, title and description, and whatever sits on the right. */
+    private fun row(icon: View?, title: String, body: String?, trailing: View?): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(9f), 0, dp(9f))
+            minimumHeight = dp(56f)
+        }
+        if (icon != null) row.addView(icon, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10f) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(title, 15f, Color.WHITE, weight = 600))
+        if (body != null) col.addView(text(body, 12.5f, white70).apply { setPadding(0, dp(2f), 0, 0); setLineSpacing(0f, 1.06f) })
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        if (trailing != null) row.addView(trailing, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10f) })
+        return row
     }
 
     private fun text(s: String, sizeSp: Float, color: Int, weight: Int = 400) = TextView(this).apply {
@@ -945,13 +1491,16 @@ class MainActivity : Activity() {
     }
 
     private fun stylePill(v: TextView, filled: Boolean) {
-        val shape = GradientDrawable().apply {
-            cornerRadius = dp(24f).toFloat()
-            if (filled) {
-                setColor(accent)
-            } else {
-                setColor(0x1AFFFFFF)
-                setStroke(dp(1f), 0x33FFFFFF)
+        val shape = if (filled) {
+            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.blend(Ui.BLUE, Color.WHITE, 0.12f), Ui.BLUE_DEEP)).apply {
+                cornerRadius = dp(24f).toFloat()
+                setStroke(dp(1f), 0x40FFFFFF)
+            }
+        } else {
+            GradientDrawable().apply {
+                cornerRadius = dp(24f).toFloat()
+                setColor(0x14FFFFFF)
+                setStroke(dp(1f), 0x24FFFFFF)
             }
         }
         v.background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), shape, null)
@@ -970,23 +1519,12 @@ class MainActivity : Activity() {
 
     private fun gap() = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8f) }
 
-    private fun toggle(title: String, body: String?, checked: Boolean, onChange: (Boolean) -> Unit): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8f), 0, dp(8f))
-        }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(text(title, 15f, Color.WHITE, weight = 500))
-        if (body != null) col.addView(text(body, 12.5f, white70))
-        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(Switch(this).apply {
-            isChecked = checked
-            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(0xFFFFFFFF.toInt(), 0xFFE5E5EA.toInt()))
-            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(switchOn, 0x40FFFFFF))
-            setOnCheckedChangeListener { _, on -> onChange(on) }
-        })
-        return row
+    private fun toggle(title: String, body: String?, checked: Boolean, icon: View? = null, onChange: (Boolean) -> Unit): View {
+        val tile = icon ?: iconFor(title).let { (g, c) -> IconTile(this, g, c) }
+        val sw = PulseSwitch(this, checked) { on -> onChange(on) }
+        val r = row(tile, title, body, sw)
+        r.setOnClickListener { sw.set(!sw.isChecked); sw.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); onChange(sw.isChecked) }
+        return r
     }
 
     private fun slider(
@@ -999,7 +1537,7 @@ class MainActivity : Activity() {
     ): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6f), 0, 0) }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val pct = text("", 13f, white70, weight = 600)
+        val pct = text("", 13f, Ui.blend(Ui.BLUE, Color.WHITE, 0.35f), weight = 700)
         fun show(v: Float) { pct.text = format?.invoke(v) ?: "${((v - min) / (max - min) * 100).roundToInt()}%" }
         show(value)
         head.addView(text(label, 14f, Color.WHITE, weight = 500), LinearLayout.LayoutParams(0, -2, 1f))
@@ -1008,9 +1546,22 @@ class MainActivity : Activity() {
         col.addView(SeekBar(this).apply {
             this.max = 1000
             progress = (((value - min) / (max - min)) * 1000).roundToInt()
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(0x40FFFFFF)
+            // Slim glass track, blue fill, a white knob with a soft shadow (like iOS).
+            val trackBg = GradientDrawable().apply { cornerRadius = dp(3f).toFloat(); setColor(0x26FFFFFF) }
+            val fillD = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Ui.BLUE_DEEP, Ui.blend(Ui.BLUE, Color.WHITE, 0.15f))).apply { cornerRadius = dp(3f).toFloat() }
+            progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(trackBg,
+                android.graphics.drawable.ClipDrawable(fillD, Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL))).apply {
+                setId(0, android.R.id.background); setId(1, android.R.id.progress)
+            }
+            minHeight = dp(5f); maxHeight = dp(5f)
+            thumb = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setSize(dp(24f), dp(24f))
+                setStroke(dp(1f), 0x22000000)
+            }
+            splitTrack = false
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -1030,3 +1581,5 @@ class MainActivity : Activity() {
 }
 
 private const val SUPPORT_EMAIL = "Rikusday@gmail.com"
+/** The Pulse 5.5 "what's new" video. */
+private const val WHATS_NEW_VIDEO = "https://youtube.com/shorts/wpSk3yqg5m0"

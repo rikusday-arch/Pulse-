@@ -36,6 +36,9 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
     private var peakWatts = 0f
     private var lastIntent: Intent? = null
     private var announce = true
+    private var protectShown: Boolean? = null
+    private var protectWant = false
+    private var protectSince = 0L
 
     private val poll = object : Runnable {
         override fun run() {
@@ -98,6 +101,7 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         when {
             nowPlugged && !plugged -> {
                 plugged = true
+                protectShown = null
                 announce = true
                 sessionStart = now
                 showUntil = now + SHOW_MS
@@ -113,6 +117,7 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
 
     private fun unplugged() {
         plugged = false
+        protectShown = null
         handler.removeCallbacks(poll)
         orchestrator.remove(ID)
     }
@@ -150,7 +155,15 @@ class ChargingAdapter(context: Context, private val orchestrator: ActivityOrches
         val inMa = currentIntoBatteryMa()
         val flowing = inMa >= (if (nearLimit) 500 else 250)
         val charging = flowing || (status == BatteryManager.BATTERY_STATUS_CHARGING && !nearLimit)
-        val protect = !charging && (BatteryProtect.active || nearLimit || holding && (protectSetting || BatteryProtect.mentioned))
+        val rawProtect = !charging && (BatteryProtect.active || nearLimit || holding && (protectSetting || BatteryProtect.mentioned))
+        // At the limit One UI tops the battery up in short bursts, so the raw answer flickers every
+        // few seconds. Only switch once the new answer has held: 15 s to start showing "Protected",
+        // 30 s of real charging to stop. Plugging in starts from the raw answer.
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (protectShown == null) { protectShown = rawProtect; protectSince = nowMs }
+        if (rawProtect != protectWant) { protectWant = rawProtect; protectSince = nowMs }
+        if (protectWant != protectShown && nowMs - protectSince >= (if (protectWant) 15_000L else 30_000L)) protectShown = protectWant
+        val protect = protectShown == true
         val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
         val eta = when {
             protect -> BatteryProtect.limit?.let { "Protected · stops at $it%" } ?: "Protected"

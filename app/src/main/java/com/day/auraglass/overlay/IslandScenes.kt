@@ -50,13 +50,24 @@ class IslandScenes(private val density: Float) {
 
     private fun glyph(c: Canvas, g: Glyph, x: Float, y: Float, size: Float, color: Int, alpha: Float, rot: Float = 0f, scale: Float = 1f) {
         if (alpha <= 0.01f || scale <= 0.01f) return
-        glyphPaint.color = color
+        // Lit from above: near-white at the top, the glyph's own colour below (Pulse's icon finish).
+        val white = Color.red(color) > 235 && Color.green(color) > 235 && Color.blue(color) > 235
+        val top = if (white) Color.WHITE else mix(color, Color.WHITE, 0.55f)
+        val bottom = if (white) 0xFFB9C0CE.toInt() else mix(color, Color.BLACK, 0.08f)
+        glyphPaint.shader = android.graphics.LinearGradient(0f, y - size / 2f, 0f, y + size / 2f, top, bottom, android.graphics.Shader.TileMode.CLAMP)
+        glyphPaint.color = Color.WHITE
         glyphPaint.alpha = a255(alpha)
         val s = c.save()
         if (rot != 0f) c.rotate(rot, x, y)
         if (scale != 1f) c.scale(scale, scale, x, y)
         GlyphPainter.draw(c, g, x, y, size, glyphPaint)
         c.restoreToCount(s)
+        glyphPaint.shader = null
+    }
+
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        val u = 1f - t
+        return Color.rgb((Color.red(a) * u + Color.red(b) * t).toInt(), (Color.green(a) * u + Color.green(b) * t).toInt(), (Color.blue(a) * u + Color.blue(b) * t).toInt())
     }
 
     private val glowGlyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {

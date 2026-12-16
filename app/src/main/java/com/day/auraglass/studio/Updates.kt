@@ -21,7 +21,7 @@ object Updates {
     private const val CHANNEL = "pulse_updates"
     private const val NOTIFY_ID = 7301
 
-    class Info(val versionCode: Long, val versionName: String, val notes: String, val apk: String)
+    class Info(val versionCode: Long, val versionName: String, val notes: String, val apk: String, val video: String = "")
 
     private fun installedCode(context: Context): Long =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(0L)
@@ -44,6 +44,7 @@ object Updates {
                     .putLong("last", now)
                     .putLong("code", info.versionCode).putString("name", info.versionName)
                     .putString("notes", info.notes).putString("apk", info.apk)
+                    .putString("video", info.video)
                     .apply()
             }
             val newer = info?.takeIf { it.versionCode > installedCode(app) }
@@ -86,6 +87,16 @@ object Updates {
             .setStyle(android.app.Notification.BigTextStyle().bigText(info.notes.ifBlank { "Tap to download the update." }))
             .setContentIntent(pi)
             .setAutoCancel(true)
+            .apply {
+                // "Watch the video": the release video, when update.json has one.
+                if (info.video.startsWith("http")) {
+                    val watch = android.app.PendingIntent.getActivity(context, 1,
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(info.video)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+                    addAction(android.app.Notification.Action.Builder(null, "Watch the video", watch).build())
+                    addAction(android.app.Notification.Action.Builder(null, "Download", pi).build())
+                }
+            }
             .build()
         return runCatching { nm.notify(NOTIFY_ID, n); true }.getOrDefault(false)
     }
@@ -95,6 +106,14 @@ object Updates {
         val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
         return info.versionName.substringBefore('.') != installed.substringBefore('.')
     }
+
+    /** The "what's new" video for the current release, set remotely in update.json ("video"). */
+    fun video(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("video", null)?.takeIf { it.startsWith("http") }
+
+    /** True when the stored video belongs to a newer release than the one installed. */
+    fun videoIsNewer(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("code", 0L) > installedCode(context)
 
     private fun cached(context: Context): Info? {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -121,7 +140,7 @@ object Updates {
                 if (code != 200) return null
                 val body = c.inputStream.bufferedReader().use { it.readText() }
                 val j = JSONObject(body)
-                return Info(j.getLong("versionCode"), j.optString("versionName"), j.optString("notes"), j.optString("apk"))
+                return Info(j.getLong("versionCode"), j.optString("versionName"), j.optString("notes"), j.optString("apk"), j.optString("video"))
             } finally {
                 c.disconnect()
             }

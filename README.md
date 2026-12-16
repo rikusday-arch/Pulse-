@@ -14,9 +14,26 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.1.7**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.5**
 
-### ✨ What's new in 5.1
+### 🚀 What's new in 5.5 (major update)
+
+▶ **[Watch the 5.5 video](https://youtube.com/shorts/wpSk3yqg5m0)**
+
+- **Liquid glass**: swipe the island and it stretches toward your finger; swipe to the next activity and a drop pulls apart
+- **Premium icons**: every icon in the island is lit like glass, with a soft glow; the REC light is a glossy red lens
+- **It floats**: the open island casts a soft shadow, with frosted glass buttons and glowing progress bars
+- **Brand-new app**: a midnight-glass redesign with pages for everything, an icon for every setting and smoother scrolling
+- **Every activity, your way**: its own page with a live preview, colour, width, auto expand and priority level
+- **Animation physics**: iOS, Default, Snappy and Bouncy presets, plus motion blur control
+- **Quality profiles**: Performance, Balanced or Quality
+- **Steady battery shield**: no more flickering at the 80% limit
+- **Recording comes first**: screen recording no longer gets pushed aside by charging
+
+<details>
+<summary>Earlier updates</summary>
+
+**5.1**
 
 - **Colour**: every activity now has its own soft, iPhone-style colour. Green for charging and calls, orange for timers, blue for navigation, lime for workouts, indigo for flights and more. Music follows the album colour. Prefer all white? Turn **Colour** off in settings.
 - **Battery protection fix**: the shield now only shows when charging is actually held back, not while the phone is still charging
@@ -28,9 +45,6 @@ Pulse turns the area around your front camera into a living black island that sh
 **5.1.5**: This update contains bug fixes.
 
 **5.1.7**: This update contains bug fixes.
-
-<details>
-<summary>Earlier updates</summary>
 
 **5.0 (major update)**
 

@@ -24,7 +24,7 @@ object LiveIsland {
         bound = true
         orchestrator.rankOf = { kind -> AuraSettings.config.value.ranks[kind] ?: kind.defaultRank }
         orchestrator.isKindEnabled = { kind -> kind !in AuraSettings.config.value.disabledKinds }
-        orchestrator.autoExpand = { AuraSettings.config.value.autoExpand }
+        orchestrator.autoExpand = { k -> AuraSettings.config.value.let { c -> c.styles["ae.${k.name}"]?.let { it == "on" } ?: c.autoExpand } }
         AuraSettings.addListener { orchestrator.refresh() }
     }
 }

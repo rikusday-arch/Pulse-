@@ -45,7 +45,7 @@ class ActivityOrchestrator {
     var rankOf: (ActivityKind) -> Int = { it.defaultRank }
     var isKindEnabled: (ActivityKind) -> Boolean = { true }
     var clock: () -> Long = { SystemClock.elapsedRealtime() }
-    var autoExpand: () -> Boolean = { false }
+    var autoExpand: (ActivityKind) -> Boolean = { false }
 
     private val items = LinkedHashMap<String, LiveActivity>()
     private var leadId: String? = null
@@ -69,6 +69,11 @@ class ActivityOrchestrator {
         val now = clock()
 
         if (prev == null && enabled) {
+            // Something new and more important started: a pill you picked by hand earlier
+            // (e.g. charging) no longer holds the main spot over it.
+            leadId?.let { id -> items[id] }?.let { lead ->
+                if (effectiveRank(merged, now) > effectiveRank(lead, now)) leadId = null
+            }
             _events.emit(Event.Arrived(merged))
             if (merged.kind == ActivityKind.INCOMING_CALL) {
                 expandedId = merged.id
@@ -81,7 +86,7 @@ class ActivityOrchestrator {
             transientCollapseAt = now + 2_500L
         }
         val key = merged.announceKey
-        if (enabled && (autoExpand() || merged.forceAnnounce) && merged.kind != ActivityKind.SYSTEM_EVENT && key != null && key != prev?.announceKey && expandedId == null && !deckOpen) {
+        if (enabled && (autoExpand(merged.kind) || merged.forceAnnounce) && merged.kind != ActivityKind.SYSTEM_EVENT && key != null && key != prev?.announceKey && expandedId == null && !deckOpen) {
             expandedId = merged.id
             transientCollapseAt = now + ANNOUNCE_MS
         }
@@ -258,7 +263,8 @@ class ActivityOrchestrator {
     }
 
     private fun effectiveRank(a: LiveActivity, now: Long): Int {
-        val base = rankOf(a.kind)
+        // The heat warning is background info: above charging, below everything that's happening.
+        val base = if (a.id == "heat") 30 else rankOf(a.kind)
         return if (isUrgent(a, now)) max(base, URGENT_RANK) else base
     }
 

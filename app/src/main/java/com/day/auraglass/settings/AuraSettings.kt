@@ -128,7 +128,10 @@ object AuraSettings {
             speed = p.getFloat("speed", d.speed),
             offsetX = p.getFloat("offsetX", d.offsetX),
             offsetY = p.getFloat("offsetY", d.offsetY),
-            ranks = ActivityKind.entries.associateWith { p.getInt("rank_${it.name}", it.defaultRank) },
+            // v2: orders saved by older versions kept their old defaults (charging could beat
+            // recording), so they start fresh once.
+            ranks = if (p.getInt("ranks_v", 0) < 2) AuraConfig.defaultRanks()
+                else ActivityKind.entries.associateWith { p.getInt("rank_${it.name}", it.defaultRank) },
             disabledKinds = p.getStringSet("disabledKinds", emptySet()).orEmpty()
                 .mapNotNull { name -> ActivityKind.entries.firstOrNull { it.name == name } }.toSet(),
             hiddenApps = p.getStringSet("hiddenApps", emptySet()).orEmpty().toSet(),
@@ -168,6 +171,7 @@ object AuraSettings {
             putFloat("offsetX", c.offsetX)
             putFloat("offsetY", c.offsetY)
             c.ranks.forEach { (k, v) -> putInt("rank_${k.name}", v) }
+            putInt("ranks_v", 2)
             putStringSet("disabledKinds", c.disabledKinds.map { it.name }.toSet())
             putStringSet("styles", c.styles.map { "${it.key}=${it.value}" }.toSet())
             putStringSet("hiddenApps", c.hiddenApps)
