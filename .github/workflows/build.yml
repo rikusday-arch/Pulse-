@@ -22,8 +22,20 @@ jobs:
         with:
           gradle-version: 8.14.3
 
+      # Sign with the same debug key the released Pulse APKs use, so a CI build installs as an update.
+      - name: Use Pulse signing key
+        run: |
+          mkdir -p ~/.android
+          for b in main master; do
+            curl -fsSL -o ~/.android/debug.keystore "https://raw.githubusercontent.com/patrickfav/uber-apk-signer/$b/src/main/resources/debug.keystore" && break
+          done
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -E "Alias|SHA256" || true
+
       - name: Build
         run: gradle assembleRelease --stacktrace
+
+      - name: Show signature
+        run: $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/release/*.apk | head -5
 
       - uses: actions/upload-artifact@v4
         with:
