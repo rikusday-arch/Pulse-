@@ -15,11 +15,23 @@ android {
         versionName = "5.1.7"
     }
 
+    // The key every published Pulse APK is signed with (CI fetches it), so builds install as updates.
+    val pulseKey = file(System.getProperty("user.home") + "/.android/pulse.keystore")
+    signingConfigs {
+        create("pulse") {
+            storeFile = pulseKey
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the CI-built release APK installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (pulseKey.exists()) signingConfigs.getByName("pulse") else signingConfigs.getByName("debug")
         }
     }
 

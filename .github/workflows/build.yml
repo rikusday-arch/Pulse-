@@ -27,9 +27,9 @@ jobs:
         run: |
           mkdir -p ~/.android
           for b in main master; do
-            curl -fsSL -o ~/.android/debug.keystore "https://raw.githubusercontent.com/patrickfav/uber-apk-signer/$b/src/main/resources/debug.keystore" && break
+            curl -fsSL -o ~/.android/pulse.keystore "https://raw.githubusercontent.com/patrickfav/uber-apk-signer/$b/src/main/resources/debug.keystore" && break
           done
-          keytool -list -v -keystore ~/.android/debug.keystore -storepass android | grep -E "Alias|SHA256" || true
+          keytool -list -v -keystore ~/.android/pulse.keystore -storepass android | grep -E "Alias|SHA256" || true
 
       - name: Build
         run: gradle assembleRelease --stacktrace
