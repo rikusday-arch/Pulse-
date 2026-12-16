@@ -21,6 +21,7 @@ class IslandAccessibilityService : AccessibilityService() {
     private var charging: ChargingAdapter? = null
     private var events: SystemEvents? = null
     private var signals: com.day.auraglass.core.liveactivities.LiveSignals? = null
+    private var accessories: com.day.auraglass.core.liveactivities.AccessoryDetector? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -39,6 +40,9 @@ class IslandAccessibilityService : AccessibilityService() {
         charging = ChargingAdapter(this, LiveIsland.orchestrator).also { it.start() }
         events = SystemEvents(this, LiveIsland.orchestrator).also { runCatching { it.start() } }
         signals = com.day.auraglass.core.liveactivities.LiveSignals(this, LiveIsland.orchestrator).also { runCatching { it.start() } }
+        accessories = com.day.auraglass.core.liveactivities.AccessoryDetector(this, LiveIsland.orchestrator) { name, color, type, on, detail ->
+            runCatching { AccessoryRing.show(this, name, color, type, on, detail) }
+        }.also { runCatching { it.start() } }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -93,6 +97,8 @@ class IslandAccessibilityService : AccessibilityService() {
         events = null
         signals?.stop()
         signals = null
+        accessories?.stop()
+        accessories = null
     }
 }
 

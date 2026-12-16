@@ -129,6 +129,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (learnSense != null) { endLearning(); showAddButton() }
         aurora?.running = false
         showcase?.stop()
         super.onPause()
@@ -175,7 +176,7 @@ class MainActivity : Activity() {
         val crash = CrashGuard.read(this)
         pages += page({ crash?.let { crashBanner(it) } }, { updateSlot }, { hero() }, { mirrorCard() }, { setupCard() })
         pages += page({ sectionHeader("Style", "Shape, motion and glass — watch the island change live.") }, { miniMirror() }, { customizeCard() }, { glassCard() })
-        pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { stylesCard() }, { watchCard() }, { priorityCard() })
+        pages += page({ sectionHeader("Activities", "What lives in your island, and what comes first.") }, { stylesCard() }, { accessoriesCard() }, { watchCard() }, { priorityCard() })
         pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of One UI.") }, { behaviourCard() }, { appsCard() }, { feedbackCard() }, {
             text("Pulse ${versionName()}", 12f, white45).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, dp(18f))
@@ -860,6 +861,209 @@ class MainActivity : Activity() {
     }
 
     private fun restylePill(v: TextView, filled: Boolean) = stylePill(v, filled)
+
+    // ── Magnetic accessories ───────────────────────────────────────────
+    private var accList: LinearLayout? = null
+    private var accLearn: LinearLayout? = null
+    private var learnSense: com.day.auraglass.core.liveactivities.MagSense? = null
+    private val learnHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun accessoriesCard(): View {
+        val store = com.day.auraglass.core.liveactivities.AccessoryStore
+        store.init(this)
+        val c = card(
+            "Magnetic accessories",
+            "Snap on a wallet, cooler or charger and a glowing ring plays, like MagSafe on iPhone. No tags needed: Pulse learns each accessory's magnetic fingerprint once. Works with a magnetic case or ring.",
+        )
+        if (com.day.auraglass.core.liveactivities.MagSense(this) { }.available.not()) {
+            c.addView(text("This phone has no magnetic sensor, so accessories can't be detected.", 13f, amber))
+            return c
+        }
+        c.addView(toggle("Accessory animations", "Ring in the middle of the screen when an accessory snaps on", store.enabled) { on -> store.setEnabled(on) })
+        c.addView(toggle("Ring for other magnets", "A plain white ring for magnetic things Pulse hasn't learned", store.generic) { on -> store.setGeneric(on) })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        accList = list
+        c.addView(list)
+        renderAccessories()
+        val learn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        accLearn = learn
+        c.addView(learn)
+        showAddButton()
+        return c
+    }
+
+    private fun renderAccessories() {
+        val list = accList ?: return
+        list.removeAllViews()
+        val store = com.day.auraglass.core.liveactivities.AccessoryStore
+        if (store.list.isEmpty()) {
+            list.addView(text("No accessories yet.", 13f, white45).apply { setPadding(0, dp(6f), 0, dp(2f)) })
+            return
+        }
+        store.list.forEach { a ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8f), 0, dp(8f))
+            }
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(a.color) }
+            }, LinearLayout.LayoutParams(dp(14f), dp(14f)).apply { marginEnd = dp(12f) })
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(text(a.name, 15f, Color.WHITE, weight = 500))
+            col.addView(text("${a.type.label} · ${a.strength.roundToInt()} µT", 12.5f, white70))
+            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(pill("Test", filled = false) { playRing(a.name, a.color, a.type, true) }, gap())
+            row.addView(pill("Remove", filled = false) {
+                store.remove(a.id)
+                renderAccessories()
+            })
+            list.addView(row)
+        }
+    }
+
+    private fun playRing(name: String, color: Int, type: com.day.auraglass.core.liveactivities.AccessoryType, on: Boolean) {
+        val svc = com.day.auraglass.overlay.OverlayController.current
+        if (svc == null) {
+            Toast.makeText(this, "Turn on the island engine first (Home → Setup)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        svc.showAccessoryRing(name, color, type, on, if (type == com.day.auraglass.core.liveactivities.AccessoryType.COOLER) "36°" else "")
+    }
+
+    private fun showAddButton() {
+        val learn = accLearn ?: return
+        learn.removeAllViews()
+        learn.addView(pill("Add accessory", filled = true) { learnStep1() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10f) })
+    }
+
+    private fun learnStep1() {
+        val learn = accLearn ?: return
+        learn.removeAllViews()
+        learn.addView(text("1 · Take everything off the back of your phone (keep your magnetic case on). Lay the phone flat on a table.", 14f, Color.WHITE).apply { setPadding(0, dp(12f), 0, dp(8f)) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(pill("Ready", filled = true) { learnStep2() }, gap())
+        row.addView(pill("Cancel", filled = false) { endLearning(); showAddButton() })
+        learn.addView(row)
+    }
+
+    private fun learnStep2() {
+        val learn = accLearn ?: return
+        learn.removeAllViews()
+        val store = com.day.auraglass.core.liveactivities.AccessoryStore
+        store.learning = true
+        val msg = text("2 · Now snap the accessory onto the back. Keep the phone still on the table.", 14f, Color.WHITE).apply { setPadding(0, dp(12f), 0, dp(4f)) }
+        val meter = text("Listening…", 12.5f, white70)
+        learn.addView(msg)
+        learn.addView(meter)
+        learn.addView(pill("Cancel", filled = false) { endLearning(); showAddButton() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8f) })
+        learnSense?.stop()
+        val sense = com.day.auraglass.core.liveactivities.MagSense(this) { step ->
+            if (step.strength >= com.day.auraglass.core.liveactivities.MagSense.THRESHOLD) {
+                endLearning()
+                learnStep3(step)
+            }
+        }
+        learnSense = sense
+        sense.start(fast = true)
+        val tick = object : Runnable {
+            override fun run() {
+                if (learnSense !== sense) return
+                meter.text = "Listening… field ${sense.lastStrength.roundToInt()} µT"
+                learnHandler.postDelayed(this, 250L)
+            }
+        }
+        learnHandler.post(tick)
+    }
+
+    private fun learnStep3(step: com.day.auraglass.core.liveactivities.MagStep) {
+        val learn = accLearn ?: return
+        learn.removeAllViews()
+        val store = com.day.auraglass.core.liveactivities.AccessoryStore
+        val buzz = step.jitter > store.FAN_JITTER
+        learn.addView(text("Got it ✓  Strength ${step.strength.roundToInt()} µT" + if (buzz) " · fan detected" else "", 15f, green, weight = 600).apply { setPadding(0, dp(12f), 0, dp(2f)) })
+        val twin = store.list.firstOrNull { store.distance(it, step.xy, step.dz, step.jitter) < 0.22f }
+        if (twin != null) learn.addView(text("This feels a lot like “${twin.name}”, so the two might get mixed up.", 12.5f, amber))
+
+        learn.addView(label("Name"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+        val nameBox = EditText(this).apply {
+            setTextColor(Color.WHITE)
+            setHintTextColor(white45)
+            hint = if (buzz) "Cooler" else "Wallet"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setSingleLine(true)
+            textSize = 16f
+        }
+        learn.addView(nameBox)
+
+        var type = if (buzz) com.day.auraglass.core.liveactivities.AccessoryType.COOLER else com.day.auraglass.core.liveactivities.AccessoryType.WALLET
+        var color = if (buzz) store.COLORS[0] else store.COLORS[1]
+
+        learn.addView(label("Type"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+        val types = com.day.auraglass.core.liveactivities.AccessoryType.entries
+        val typeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val typePills = ArrayList<TextView>()
+        types.forEach { tp ->
+            val p = pill(tp.label, filled = tp == type) {
+                type = tp
+                typePills.forEachIndexed { i, v -> stylePill(v, types[i] == tp) }
+            }
+            typePills += p
+            typeRow.addView(p, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f); topMargin = dp(6f) })
+        }
+        learn.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(typeRow) })
+
+        learn.addView(label("Ring colour"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dots = ArrayList<View>()
+        fun styleDot(v: View, col: Int, on: Boolean) {
+            v.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(col)
+                if (on) setStroke(dp(3f), Color.WHITE)
+            }
+        }
+        store.COLORS.forEach { col ->
+            val d = View(this).apply {
+                isClickable = true
+                setOnClickListener {
+                    color = col
+                    dots.forEachIndexed { i, v -> styleDot(v, store.COLORS[i], store.COLORS[i] == col) }
+                }
+            }
+            styleDot(d, col, col == color)
+            dots += d
+            colorRow.addView(d, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f); topMargin = dp(8f) })
+        }
+        learn.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(colorRow) })
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(pill("Save", filled = true) {
+            val name = nameBox.text.toString().trim().ifEmpty { type.label }
+            val a = com.day.auraglass.core.liveactivities.Accessory(
+                id = "acc" + System.currentTimeMillis(), name = name, type = type, color = color,
+                xy = step.xy, z = step.dz, jitter = step.jitter,
+            )
+            store.add(a)
+            renderAccessories()
+            showAddButton()
+            playRing(a.name, a.color, a.type, true)
+            Toast.makeText(this, "Saved. Take it off and snap it back on to try it.", Toast.LENGTH_LONG).show()
+        }, gap())
+        row.addView(pill("Try again", filled = false) { learnStep1() }, gap())
+        row.addView(pill("Cancel", filled = false) { showAddButton() })
+        learn.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14f) })
+    }
+
+    private fun endLearning() {
+        learnSense?.stop()
+        learnSense = null
+        learnHandler.removeCallbacksAndMessages(null)
+        // Give the snap a moment to settle before the island service listens again.
+        learnHandler.postDelayed({ com.day.auraglass.core.liveactivities.AccessoryStore.learning = false }, 1_500L)
+    }
+
 
     private fun appsCard(): View {
         val c = card("Per-app rules", "Hide the island inside specific apps — camera, games, video players.")

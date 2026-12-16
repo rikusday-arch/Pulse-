@@ -324,6 +324,11 @@ class OverlayController(private val service: AccessibilityService) : IslandView.
         }
     }
 
+    /** Studio: play the MagSafe-style accessory ring. */
+    fun showAccessoryRing(name: String, color: Int, type: com.day.auraglass.core.liveactivities.AccessoryType, attached: Boolean, detail: String) {
+        AccessoryRing.show(service, name, color, type, attached, detail)
+    }
+
     /** Studio's "Test unlock" button. */
     fun testUnlock() {
         showPadlock(unlocked = false)

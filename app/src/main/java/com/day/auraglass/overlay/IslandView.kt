@@ -555,7 +555,7 @@ class IslandView(
         val scene = (a.kind == ActivityKind.SYSTEM_EVENT && a.variant.isNotEmpty()) || a.kind == ActivityKind.CHARGING ||
             a.kind == ActivityKind.ALARM || a.kind == ActivityKind.CAST ||
             a.kind == ActivityKind.WORKOUT || a.kind == ActivityKind.POWERSHARE ||
-            a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.PAYMENT
+            a.kind == ActivityKind.DOWNLOAD || a.kind == ActivityKind.PAYMENT || a.kind == ActivityKind.ACCESSORY
         val sharing = duo || trio                       // a bubble next to it: keep the pill tight
         val wing = if (scene) max(max(leading, trailing), dp(if (sharing) 30f else 40f)) else max(leading, trailing)
         val need = gap + 2f * (wing + dp(if (sharing) 10f else 22f))
@@ -735,6 +735,7 @@ class IslandView(
         if (SystemClock.uptimeMillis() < dimFadeUntil) return true          // screen-protection fade
         if (Season.current() != Season.Theme.NONE && state.mode != Mode.DORMANT) return true   // snow / sparks
         if (focus?.kind == ActivityKind.CHARGING) return true      // living battery, ~30 fps
+        if (focus?.kind == ActivityKind.ACCESSORY) return true     // cooler fan spinning
         if (focus?.kind == ActivityKind.DOWNLOAD) return true      // gliding progress bar
         if (focus?.kind == ActivityKind.PAYMENT) return true
         if (focus?.kind == ActivityKind.ALARM || focus?.kind == ActivityKind.CAST) return true
@@ -1265,6 +1266,18 @@ class IslandView(
                 compactPaint.alpha = a255
                 drawRolling(c, "c:" + a.id, a.compactTrailing, rightX, cy + textCenter(compactPaint), compactPaint)
             }
+            return
+        }
+        if (a.kind == ActivityKind.ACCESSORY) {
+            // Phone cooler: its fan spinning in the left wing, the battery temperature on the right.
+            val t = SystemClock.uptimeMillis() / 1000f
+            fillPaint.shader = null
+            fillPaint.color = accent
+            fillPaint.alpha = a255
+            com.day.auraglass.core.liveactivities.FanPainter.draw(c, leftX + icon / 2f, cy, icon * 0.9f, (t * 420f) % 360f, fillPaint)
+            compactPaint.color = accent
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
             return
         }
         if (a.kind == ActivityKind.CHARGING) {
@@ -2355,6 +2368,7 @@ class IslandView(
             ActivityKind.WORKOUT -> LIME
             ActivityKind.APPLIANCE -> MINT
             ActivityKind.FLASHLIGHT -> WARM
+            ActivityKind.ACCESSORY -> if (a.accent != 0) a.accent else TEAL
             ActivityKind.MEDIA -> if (a.accent != 0) bright(a.accent) else PINK
             ActivityKind.SYSTEM_EVENT -> when {
                 a.batteryLevel != null -> if (low) RED else GREEN

@@ -30,6 +30,7 @@ enum class ActivityKind(val defaultRank: Int, val label: String) {
     DOWNLOAD(56, "Downloads, installs & updates"),
     MEDIA(40, "Media"),
     CHARGING(20, "Charging"),
+    ACCESSORY(30, "Magnetic accessories (cooler)"),
 }
 
 /** Rank an urgent moment is lifted to (timer < 10 s, turn now, driver here). Calls stay above it. */
