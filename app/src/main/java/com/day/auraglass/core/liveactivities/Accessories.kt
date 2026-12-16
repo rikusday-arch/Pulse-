@@ -198,13 +198,15 @@ class MagSense(context: Context, private val onStep: (MagStep) -> Unit) : Sensor
     fun reset() {
         count = 0
         head = 0
-        cooldownUntil = SystemClock.uptimeMillis() + 600L
+        cooldownUntil = SystemClock.elapsedRealtime() + 600L
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onSensorChanged(e: SensorEvent) {
-        val now = SystemClock.uptimeMillis()
+        // The sample's own time (not delivery time): readings batched while the screen is off
+        // still line up correctly.
+        val now = e.timestamp / 1_000_000L
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) {
             if (lastGyroNs != 0L) {
                 val dt = ((e.timestamp - lastGyroNs) / 1e9f).coerceIn(0f, 0.1f)
