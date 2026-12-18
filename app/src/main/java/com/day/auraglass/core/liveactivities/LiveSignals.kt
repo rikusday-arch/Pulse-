@@ -169,7 +169,10 @@ class LiveSignals(context: Context, private val orchestrator: ActivityOrchestrat
         val i = app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
         val temp = (i?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
         // Warm = the system says so, or the battery itself is at 40 °C+ (off again below 38 °C).
-        val hot = status >= PowerManager.THERMAL_STATUS_MODERATE || temp >= 40f || (heatShown && temp >= 38f)
+        // Only when it's really hot: battery at 47 °C or more (clears below 44 °C), or Android
+        // itself says the phone is severely hot. Mild "moderate" warnings and warm-but-fine
+        // temperatures (e.g. 41 °C while charging) no longer show anything.
+        val hot = status >= PowerManager.THERMAL_STATUS_SEVERE || temp >= 47f || (heatShown && temp >= 44f)
         if (!hot) {
             if (heatShown) orchestrator.remove(HEAT_ID)
             heatShown = false
@@ -180,10 +183,10 @@ class LiveSignals(context: Context, private val orchestrator: ActivityOrchestrat
         orchestrator.upsert(
             LiveActivity(
                 id = HEAT_ID, kind = ActivityKind.SYSTEM_EVENT, glyph = Glyph.THERMO,
-                title = if (status >= PowerManager.THERMAL_STATUS_SEVERE) "Phone is hot" else "Cooling down",
+                title = "Phone is hot",
                 subtitle = "Some features may slow down until it cools",
                 compactTrailing = if (temp > 0f) "${temp.toInt()}°" else "Warm",
-                progress = ((temp - 35f) / 15f).coerceIn(0.05f, 1f),
+                progress = ((temp - 40f) / 15f).coerceIn(0.05f, 1f),
                 accent = 0xFFFF9F0A.toInt(),
             ),
         )
