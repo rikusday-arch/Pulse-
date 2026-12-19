@@ -1012,24 +1012,58 @@ class IslandView(
         seasonPath.reset()
         seasonPath.addRoundRect(cx - w / 2f, top, cx + w / 2f, top + h, r, r, android.graphics.Path.Direction.CW)
         canvas.clipPath(seasonPath)
-        val n = if (morph > 0.5f) 26 else 7
-        val strength = if (morph > 0.5f) 0.55f else 0.35f
+        val n = if (morph > 0.5f) 26 else 8
+        val strength = if (morph > 0.5f) 0.8f else 0.7f
         for (i in 0 until n) {
             val seed = i * 97.31f
             val speed = 0.12f + (i % 5) * 0.035f
             val ph = ((t * speed) + (seed % 1f) + i * 0.137f) % 1f
             val x = cx - w / 2f + ((seed * 13.7f) % 1000f) / 1000f * w + sin(t * 1.3f + i) * dp(4f)
-            if (theme == Season.Theme.CHRISTMAS) {
-                val y = top + ph * h
-                fillPaint.color = Color.WHITE
-                fillPaint.alpha = (255 * strength * (1f - ph * 0.6f)).roundToInt()
-                canvas.drawCircle(x, y, dp(0.9f + (i % 3) * 0.55f), fillPaint)
-            } else {
-                // Rising golden sparks that twinkle.
-                val y = top + h - ph * h
-                fillPaint.color = if (i % 3 == 0) Color.WHITE else 0xFFFFD60A.toInt()
-                fillPaint.alpha = (255 * strength * (0.4f + 0.6f * abs(sin(t * 5f + i)))).roundToInt()
-                canvas.drawCircle(x, y, dp(0.8f + (i % 3) * 0.4f), fillPaint)
+            val twinkle = 0.55f + 0.45f * abs(sin(t * 3.1f + i * 1.7f))
+            when (theme) {
+                Season.Theme.CHRISTMAS, Season.Theme.EASTER -> {
+                    // Falling: crisp white snow (a few six-armed flakes), or pastel confetti at Easter.
+                    val y = top + ph * h
+                    val fade = (1f - ph * 0.5f) * strength * twinkle
+                    if (theme == Season.Theme.EASTER) {
+                        fillPaint.color = intArrayOf(0xFFFFB3C7.toInt(), 0xFFB8E6FF.toInt(), 0xFFFFF1A8.toInt(), 0xFFC9F2C7.toInt(), 0xFFE0C8FF.toInt())[i % 5]
+                        fillPaint.alpha = (255 * fade).roundToInt()
+                        canvas.drawCircle(x, y, dp(1.2f + (i % 3) * 0.5f), fillPaint)
+                    } else if (i % 4 == 0) {
+                        strokePaint.shader = null
+                        strokePaint.color = Color.WHITE
+                        strokePaint.alpha = (255 * fade).roundToInt()
+                        strokePaint.strokeWidth = dp(0.7f)
+                        val fr = dp(2.4f)
+                        for (k in 0 until 3) {
+                            val ang = k * Math.PI.toFloat() / 3f + t * 0.6f
+                            val dx = kotlin.math.cos(ang) * fr; val dy = sin(ang) * fr
+                            canvas.drawLine(x - dx, y - dy, x + dx, y + dy, strokePaint)
+                        }
+                    } else {
+                        fillPaint.color = Color.WHITE
+                        fillPaint.alpha = (255 * fade).roundToInt()
+                        canvas.drawCircle(x, y, dp(0.9f + (i % 3) * 0.5f), fillPaint)
+                    }
+                }
+                Season.Theme.VALENTINE -> {
+                    // Little pink hearts floating up.
+                    val y = top + h - ph * h
+                    fillPaint.color = if (i % 3 == 0) 0xFFFFB3C7.toInt() else 0xFFFF4D7A.toInt()
+                    fillPaint.alpha = (255 * strength * twinkle * (1f - ph * 0.4f)).roundToInt()
+                    heart(canvas, x, y, dp(2.4f + (i % 3) * 0.8f), fillPaint)
+                }
+                else -> {
+                    // Rising sparks: gold (New Year, Lunar New Year, Diwali) or embers (Halloween).
+                    val y = top + h - ph * h
+                    fillPaint.color = when (theme) {
+                        Season.Theme.HALLOWEEN -> if (i % 3 == 0) 0xFFB57BFF.toInt() else 0xFFFF8A1E.toInt()
+                        Season.Theme.LUNAR -> if (i % 3 == 0) 0xFFFF4B3A.toInt() else 0xFFFFD25A.toInt()
+                        else -> if (i % 3 == 0) Color.WHITE else 0xFFFFD60A.toInt()
+                    }
+                    fillPaint.alpha = (255 * strength * (0.4f + 0.6f * abs(sin(t * 5f + i)))).roundToInt()
+                    canvas.drawCircle(x, y, dp(0.8f + (i % 3) * 0.45f), fillPaint)
+                }
             }
         }
         if (theme == Season.Theme.NEWYEAR && morph > 0.5f) {
@@ -1050,28 +1084,148 @@ class IslandView(
             }
         }
         canvas.restoreToCount(sv)
-        // Christmas: the Santa hat sits on the island's left end while it's a pill.
-        if (theme == Season.Theme.CHRISTMAS && morph < 0.5f) {
+        // The holiday's little accessory sits on the island's left end while it's a pill.
+        if (theme != Season.Theme.NEWYEAR && morph < 0.5f) {
             val a = (1f - morph * 2f).coerceIn(0f, 1f)
             val hx = cx - w / 2f + r * 0.55f
-            val hy = top + dp(1f)
             val s = h * 0.62f
-            val sv2 = canvas.save()
-            canvas.rotate(-24f, hx, hy)
-            seasonPath.reset()
-            seasonPath.moveTo(hx - s * 0.5f, hy)
-            seasonPath.quadTo(hx - s * 0.1f, hy - s * 0.95f, hx + s * 0.55f, hy - s * 0.7f)
-            seasonPath.quadTo(hx + s * 0.25f, hy - s * 0.35f, hx + s * 0.5f, hy)
-            seasonPath.close()
-            fillPaint.color = 0xFFE5383B.toInt()
-            fillPaint.alpha = (255 * a).roundToInt()
-            canvas.drawPath(seasonPath, fillPaint)
-            fillPaint.color = Color.WHITE
-            fillPaint.alpha = (255 * a).roundToInt()
-            canvas.drawRoundRect(hx - s * 0.6f, hy - s * 0.12f, hx + s * 0.6f, hy + s * 0.14f, s * 0.13f, s * 0.13f, fillPaint)
-            canvas.drawCircle(hx + s * 0.58f, hy - s * 0.7f, s * 0.14f, fillPaint)
-            canvas.restoreToCount(sv2)
+            // Kept low enough that the whole thing fits below the top edge of the screen.
+            val hy = max(top + dp(1f), s * 0.98f + dp(2f))
+            when (theme) {
+                Season.Theme.CHRISTMAS -> santaHat(canvas, hx, hy, s, a, t)
+                Season.Theme.EASTER -> bunnyEars(canvas, cx - w / 2f + r * 0.9f, top + dp(2f), h, a, t)
+                else -> holidayIcon(canvas, theme, hx, max(top + h * 0.2f, s * 0.55f + dp(2f)), s * 0.95f, a, t)
+            }
         }
+    }
+
+    private val holiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun heart(c: Canvas, x: Float, y: Float, r: Float, p: Paint) {
+        seasonPath.reset()
+        seasonPath.moveTo(x, y + r * 0.95f)
+        seasonPath.cubicTo(x - r * 1.35f, y + r * 0.1f, x - r * 0.9f, y - r * 1.05f, x, y - r * 0.35f)
+        seasonPath.cubicTo(x + r * 0.9f, y - r * 1.05f, x + r * 1.35f, y + r * 0.1f, x, y + r * 0.95f)
+        seasonPath.close()
+        c.drawPath(seasonPath, p)
+    }
+
+    private fun lin(c0: Int, c1: Int, y0: Float, y1: Float, a: Float): Paint = holiPaint.apply {
+        shader = android.graphics.LinearGradient(0f, y0, 0f, y1, c0, c1, android.graphics.Shader.TileMode.CLAMP)
+        alpha = (255 * a).roundToInt()
+    }
+
+    /** Santa hat: shaded red felt with a fold, a fluffy trim and a soft pom-pom. */
+    private fun santaHat(c: Canvas, hx: Float, hy: Float, s: Float, a: Float, t: Float) {
+        val sv = c.save()
+        c.rotate(-24f + sin(t * 1.6f) * 2.5f, hx, hy)          // swings a touch
+        seasonPath.reset()
+        seasonPath.moveTo(hx - s * 0.5f, hy)
+        seasonPath.quadTo(hx - s * 0.12f, hy - s * 1.0f, hx + s * 0.6f, hy - s * 0.72f)
+        seasonPath.quadTo(hx + s * 0.26f, hy - s * 0.36f, hx + s * 0.52f, hy)
+        seasonPath.close()
+        c.drawPath(seasonPath, lin(0xFFFF5A5F.toInt(), 0xFFB3141B.toInt(), hy - s, hy, a))
+        // A soft highlight down the felt.
+        holiPaint.shader = null
+        holiPaint.color = Color.WHITE
+        holiPaint.alpha = (40 * a).roundToInt()
+        seasonPath.reset()
+        seasonPath.moveTo(hx - s * 0.3f, hy - s * 0.1f)
+        seasonPath.quadTo(hx - s * 0.05f, hy - s * 0.75f, hx + s * 0.4f, hy - s * 0.7f)
+        seasonPath.quadTo(hx + 0f, hy - s * 0.6f, hx - s * 0.12f, hy - s * 0.1f)
+        seasonPath.close()
+        c.drawPath(seasonPath, holiPaint)
+        // Fluffy trim: overlapping soft circles.
+        for (k in 0..6) {
+            val x = hx - s * 0.58f + k * s * 0.193f
+            val y = hy + sin(k * 1.9f) * s * 0.02f
+            c.drawCircle(x, y, s * 0.15f, lin(Color.WHITE, 0xFFDCE1EA.toInt(), y - s * 0.15f, y + s * 0.15f, a))
+        }
+        val px = hx + s * 0.6f; val py = hy - s * 0.72f
+        c.drawCircle(px, py, s * 0.17f, lin(Color.WHITE, 0xFFD5DAE4.toInt(), py - s * 0.17f, py + s * 0.17f, a))
+        holiPaint.shader = null
+        c.restoreToCount(sv)
+    }
+
+    /** Easter: two soft bunny ears peeking over the island's left end, twitching now and then. */
+    private fun bunnyEars(c: Canvas, x0: Float, top: Float, h: Float, a: Float, t: Float) {
+        val len = h * 0.72f
+        val baseY = max(top + h * 0.28f, len + dp(2f))
+        for (k in 0..1) {
+            val bx = x0 + (k - 0.5f) * h * 0.42f
+            val twitch = if (k == 1) max(0f, sin(t * 2.3f) - 0.8f) * 60f else 0f
+            val sv = c.save()
+            c.rotate((if (k == 0) -14f else 12f) + twitch, bx, baseY)
+            c.drawOval(bx - len * 0.24f, baseY - len, bx + len * 0.24f, baseY, lin(Color.WHITE, 0xFFE3E6EE.toInt(), baseY - len, baseY, a))
+            c.drawOval(bx - len * 0.11f, baseY - len * 0.86f, bx + len * 0.11f, baseY - len * 0.1f, lin(0xFFFFC2D4.toInt(), 0xFFFF8FB0.toInt(), baseY - len, baseY, a))
+            c.restoreToCount(sv)
+        }
+        holiPaint.shader = null
+    }
+
+    /** The holiday's icon: glossy heart, pumpkin, red lantern, diya lamp, egg or tree. */
+    private fun holidayIcon(c: Canvas, theme: Season.Theme, x: Float, y: Float, s: Float, a: Float, t: Float) {
+        when (theme) {
+            Season.Theme.VALENTINE -> {
+                val beat = 1f + 0.08f * max(0f, sin(t * 6f))
+                heart(c, x, y, s * 0.42f * beat, lin(0xFFFF7A9C.toInt(), 0xFFD6123F.toInt(), y - s * 0.4f, y + s * 0.4f, a))
+                holiPaint.shader = null; holiPaint.color = Color.WHITE; holiPaint.alpha = (150 * a).roundToInt()
+                c.drawCircle(x - s * 0.16f, y - s * 0.12f, s * 0.07f, holiPaint)
+            }
+            Season.Theme.HALLOWEEN -> {
+                val r = s * 0.42f
+                for (k in -1..1) c.drawOval(x - r * 0.62f + k * r * 0.45f, y - r * 0.78f, x + r * 0.62f + k * r * 0.45f, y + r * 0.78f,
+                    lin(0xFFFFA43A.toInt(), 0xFFD2560A.toInt(), y - r, y + r, a))
+                holiPaint.shader = null; holiPaint.color = 0xFF3FAA4F.toInt(); holiPaint.alpha = (255 * a).roundToInt()
+                c.drawRoundRect(x - r * 0.1f, y - r * 1.12f, x + r * 0.12f, y - r * 0.68f, r * 0.06f, r * 0.06f, holiPaint)
+                // Glowing face.
+                holiPaint.color = 0xFFFFE27A.toInt(); holiPaint.alpha = ((150 + 100 * abs(sin(t * 3f))) * a).roundToInt()
+                seasonPath.reset()
+                seasonPath.moveTo(x - r * 0.45f, y - r * 0.15f); seasonPath.lineTo(x - r * 0.2f, y - r * 0.4f); seasonPath.lineTo(x - r * 0.12f, y - r * 0.1f); seasonPath.close()
+                seasonPath.moveTo(x + r * 0.45f, y - r * 0.15f); seasonPath.lineTo(x + r * 0.2f, y - r * 0.4f); seasonPath.lineTo(x + r * 0.12f, y - r * 0.1f); seasonPath.close()
+                c.drawPath(seasonPath, holiPaint)
+                c.drawRoundRect(x - r * 0.4f, y + r * 0.15f, x + r * 0.4f, y + r * 0.32f, r * 0.08f, r * 0.08f, holiPaint)
+            }
+            Season.Theme.LUNAR -> {
+                val r = s * 0.4f
+                val sw = sin(t * 1.8f) * 6f
+                val sv = c.save(); c.rotate(sw, x, y - r * 1.2f)
+                holiPaint.shader = null; holiPaint.color = 0xFFFFD25A.toInt(); holiPaint.alpha = (255 * a).roundToInt()
+                c.drawRect(x - r * 0.04f, y - r * 1.25f, x + r * 0.04f, y - r * 0.8f, holiPaint)
+                c.drawOval(x - r * 0.8f, y - r * 0.8f, x + r * 0.8f, y + r * 0.7f, lin(0xFFFF5A47.toInt(), 0xFFB8160E.toInt(), y - r * 0.8f, y + r * 0.7f, a))
+                holiPaint.shader = null; holiPaint.color = 0xFFFFD25A.toInt(); holiPaint.alpha = (255 * a).roundToInt()
+                c.drawRoundRect(x - r * 0.45f, y - r * 0.92f, x + r * 0.45f, y - r * 0.72f, r * 0.05f, r * 0.05f, holiPaint)
+                c.drawRoundRect(x - r * 0.45f, y + r * 0.62f, x + r * 0.45f, y + r * 0.82f, r * 0.05f, r * 0.05f, holiPaint)
+                c.drawRect(x - r * 0.05f, y + r * 0.82f, x + r * 0.05f, y + r * 1.3f, holiPaint)
+                c.restoreToCount(sv)
+            }
+            Season.Theme.DIWALI -> {
+                val r = s * 0.42f
+                // Clay lamp with a flickering flame.
+                seasonPath.reset()
+                seasonPath.moveTo(x - r, y + r * 0.1f)
+                seasonPath.quadTo(x, y + r * 0.95f, x + r, y + r * 0.1f)
+                seasonPath.close()
+                c.drawPath(seasonPath, lin(0xFFE8964A.toInt(), 0xFF9C4A16.toInt(), y, y + r, a))
+                val fl = 1f + 0.12f * sin(t * 11f) + 0.06f * sin(t * 17f)
+                holiPaint.shader = null; holiPaint.color = 0xFFFFB02E.toInt(); holiPaint.alpha = (110 * a).roundToInt()
+                c.drawCircle(x, y - r * 0.35f, r * 0.75f * fl, holiPaint)
+                seasonPath.reset()
+                seasonPath.moveTo(x, y - r * 1.0f * fl)
+                seasonPath.quadTo(x + r * 0.35f, y - r * 0.3f, x, y + r * 0.05f)
+                seasonPath.quadTo(x - r * 0.35f, y - r * 0.3f, x, y - r * 1.0f * fl)
+                seasonPath.close()
+                c.drawPath(seasonPath, lin(0xFFFFF4C2.toInt(), 0xFFFF8A1E.toInt(), y - r, y, a))
+            }
+            Season.Theme.EASTER -> {
+                val r = s * 0.4f
+                c.drawOval(x - r * 0.75f, y - r, x + r * 0.75f, y + r * 0.9f, lin(0xFFB8E6FF.toInt(), 0xFFFFB3C7.toInt(), y - r, y + r, a))
+                holiPaint.shader = null; holiPaint.color = Color.WHITE; holiPaint.alpha = (200 * a).roundToInt()
+                c.drawRect(x - r * 0.72f, y - r * 0.05f, x + r * 0.72f, y + r * 0.12f, holiPaint)
+            }
+            else -> {}
+        }
+        holiPaint.shader = null
     }
 
     private fun outCubic(x: Float): Float { val k = 1f - x.coerceIn(0f, 1f); return 1f - k * k * k }
@@ -1233,6 +1387,17 @@ class IslandView(
             return
         }
         if (wingW < dp(8f)) return
+        if (a.variant in setOf("valentine", "easter", "halloween", "lunar", "diwali")) {
+            val th = when (a.variant) {
+                "valentine" -> Season.Theme.VALENTINE; "easter" -> Season.Theme.EASTER; "halloween" -> Season.Theme.HALLOWEEN
+                "lunar" -> Season.Theme.LUNAR; else -> Season.Theme.DIWALI
+            }
+            holidayIcon(c, th, leftX + icon / 2f, cy, icon, alpha, SystemClock.uptimeMillis() / 1000f)
+            compactPaint.color = Color.WHITE
+            compactPaint.alpha = a255
+            drawRolling(c, "c:" + a.id, fit(a.compactTrailing, compactPaint, wingW), rightX, cy + textCenter(compactPaint), compactPaint)
+            return
+        }
         if (a.variant == "xmas" || a.variant == "newyear") {
             val t = SystemClock.uptimeMillis() / 1000f
             val gx = leftX + icon / 2f

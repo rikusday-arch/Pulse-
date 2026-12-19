@@ -14,7 +14,7 @@ Pulse turns the area around your front camera into a living black island that sh
 
 ## Download
 
-**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.5.1**
+**[⬇ Download Pulse (APK)](https://github.com/rikusday-arch/Pulse-/raw/main/download/Pulse.apk)**  · latest: **5.5.2**
 
 ### 🚀 What's new in 5.5 (major update)
 
@@ -31,6 +31,8 @@ Pulse turns the area around your front camera into a living black island that sh
 - **Recording comes first**: screen recording no longer gets pushed aside by charging
 
 **5.5.1**: This update contains bug fixes.
+
+**5.5.2**: This update contains bug fixes.
 
 <details>
 <summary>Earlier updates</summary>

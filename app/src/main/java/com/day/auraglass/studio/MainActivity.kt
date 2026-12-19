@@ -184,7 +184,7 @@ class MainActivity : Activity() {
         pages += page({ sectionHeader("Activities", "Turn activities on, and make each one yours.") }, { activeCard() },
             { sectionLabel("All activities") }, { activitiesListCard() }, { sectionLabel("Galaxy Watch") }, { watchCard() })
         pages += page({ sectionHeader("Settings", "How Pulse behaves around the rest of your phone.") },
-            { sectionLabel("Behaviour") }, { behaviourCard() }, { sectionLabel("Performance") }, { qualityCard() },
+            { sectionLabel("Behaviour") }, { behaviourCard() }, { sectionLabel("Performance") }, { qualityCard() }, { screenCard() },
             { sectionLabel("Apps") }, { appsCard() }, { sectionLabel("Help") }, { feedbackCard() }, { sectionLabel("About") }, { aboutCard() })
         pages.forEachIndexed { i, pg ->
             pg.visibility = if (i == 0) View.VISIBLE else View.GONE
@@ -1352,6 +1352,30 @@ class MainActivity : Activity() {
             val (r, g, d) = profiles.getValue(k)
             AuraSettings.update { it.copy(rim = r, glow = g, dispersion = d, idleBreathing = if (k == "performance") false else it.idleBreathing) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) })
+        return c
+    }
+
+    /** Screen protection (OLED) and, in season, the holiday themes switch. */
+    private fun screenCard(): View {
+        val c = card(null, null)
+        val cfg = AuraSettings.config.value
+        c.addView(row(IconTile(this, G.MOON, Ui.C_INDIGO), "Screen protection (OLED)",
+            "Moves the island by a pixel or two and dims what doesn't change, so nothing burns in.", null))
+        val oled = STYLE_OPTIONS.first { it.first == "oled" }.third
+        c.addView(Segmented(this, oled, cfg.styles["oled"] ?: "standard") { v ->
+            AuraSettings.update { it.copy(styles = it.styles + ("oled" to v)) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) })
+        val cal = java.util.Calendar.getInstance()
+        val m = cal.get(java.util.Calendar.MONTH); val d = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        val season = (m == java.util.Calendar.DECEMBER && d >= 20) || (m == java.util.Calendar.JANUARY && d <= 2) ||
+            com.day.auraglass.overlay.Season.current() != com.day.auraglass.overlay.Season.Theme.NONE
+        if (season) {
+            c.addView(divider())
+            c.addView(toggle("Holiday themes", "Festive looks for the island over the holidays", cfg.styles["holiday"] != "off",
+                icon = IconTile(this, G.SPARK, Ui.C_YELLOW)) { on ->
+                AuraSettings.update { it.copy(styles = it.styles + ("holiday" to if (on) "on" else "off")) }
+            })
+        }
         return c
     }
 
