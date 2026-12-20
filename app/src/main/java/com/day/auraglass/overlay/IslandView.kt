@@ -2718,7 +2718,7 @@ class IslandView(
     private fun shortTrailing(a: LiveActivity, now: Long, full: String): String {
         val end = a.countdownEndElapsed
         if (end != null && a.kind == ActivityKind.APPLIANCE) {
-            val mins = ((end - now).coerceAtLeast(0L) + 59_999L) / 60_000L
+            val mins = ((end - now).coerceAtLeast(0L) + 1_500L) / 60_000L   // round down like the apps
             return if (mins >= 60) "${mins / 60}:${String.format(Locale.US, "%02d", mins % 60)}" else "${mins}m"
         }
         // Hours-long clocks ("4:12:33") drop their seconds when space is tight: "4h12m".
@@ -2737,7 +2737,8 @@ class IslandView(
 
     /** Appliances run for an hour or more: "1h 23m", "23 min", never ticking seconds. */
     private fun minutesLeft(ms: Long): String {
-        val mins = ((ms.coerceAtLeast(0L) + 59_999L) / 60_000L)
+        // Round down, like SmartThings and the washer apps: "39 min" until it really is 38.
+        val mins = (ms.coerceAtLeast(0L) + 1_500L) / 60_000L
         return when {
             mins >= 60 -> "${mins / 60}h ${mins % 60}m"
             mins >= 1 -> "$mins min"
